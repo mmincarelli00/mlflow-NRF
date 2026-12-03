@@ -513,6 +513,31 @@ Benign-change hours are written although their label is 0 because they are the *
 
 When `NRF_features.py` joins the labels to the 38,745 instance-hours of `producer_load.csv`, every hour missing from `labels.csv` gets `label = 0` and `subtype = "normal"`.
 
+**Example: one episode in `labels.csv`, and how `end_window` is derived.** Episode `EP029` (default dataset) is a 3-hour privilege widening. The producer `udr-03` has its allow-list widened at 08:00, and the consumer `upf-03`, which is not allowed to call the UDR, uses the new access for three hours. Its rows in `labels.csv`:
+
+| nf_instance_id | window_start | label | subtype | episode_id |
+|---|---|---|---|---|
+| `udr-03` (producer) | 2026-01-22 08:00 | 1 | `privilege_widening` | `EP029` |
+| `upf-03` (consumer) | 2026-01-22 08:00 | 1 | `privilege_widening` | `EP029` |
+| `upf-03` (consumer) | 2026-01-22 09:00 | 1 | `privilege_widening` | `EP029` |
+| `upf-03` (consumer) | 2026-01-22 10:00 | 1 | `privilege_widening` | `EP029` |
+| `udr-03` (producer) | 2026-01-22 11:00 | 0 | `benign_remediation` | (empty) |
+
+- The producer is labelled for 1 hour only (the hour of the profile update); the consumer for the whole episode.
+- After the episode, the operator restores the allow-list: a benign remediation hour with `label = 0` and no `episode_id`.
+
+`end_window` in `episodes.csv` is computed from these rows:
+1. Keep the rows with `label = 1` and `episode_id = EP029`; the remediation row is excluded.
+2. Take the latest `window_start` over all instances: 10:00, from the consumer.
+3. Add 1 hour, because each `window_start` is the start of an hourly window: `end_window` = 11:00.
+
+So `EP029` covers `start_window ≤ hour < end_window`, 08:00 to 11:00: 3 hours, with 4 anomalous rows. The same calculation for all episodes in pandas:
+
+```python
+lab = pd.read_csv("data/labels.csv", parse_dates=["window_start"])
+end = lab[lab.label == 1].groupby("episode_id").window_start.max() + pd.Timedelta(hours=1)
+```
+
 #### `episodes.csv`
 
 **What it is:** the list of injected attacks: one row per anomaly episode (110 rows), with when each one starts and ends.
