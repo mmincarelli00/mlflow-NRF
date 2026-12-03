@@ -2,7 +2,7 @@
 """Feature engineering for rogue / changed NF registrations and new NF-to-NF call edges.
 
 It turns the raw tables into the table the models learn from: one row per NF instance per hour, with the 14 selected features (16 columns) and the ground truth. 
-It writes nothing by default. It is mainly a library that train.py and test.py import
+It writes nothing by default. It is mainly a library that NRF_train.py and NRF_test.py import
 
 The 14 selected features (items) -> 16 columns (items 5 and 10 each yield two columns):
 
@@ -18,7 +18,7 @@ The 14 selected features (items) -> 16 columns (items 5 and 10 each yield two co
  8   ranges_added                    E1/E2 supiRanges, gpsiRanges, TAIs, DNNs, S-NSSAIs additions
  9   token_sub_matches_cert          E7 access-token `sub` vs E8 TLS identity
 10   time_to_first_traffic_s         E1 -> first E9 request received by the instance
-10   new_instance_traffic_share_10m  E6/E9 share of the NF type's traffic served within 10 min of E1
+10   new_instance_traffic_share_10m  E1 -> E9 share of the NF type's traffic served within 10 min of E1
 11   edge_is_new                     E9 distinct first-seen edges (consumer type, service, operation)
 12   edge_policy_violation           E9 edges answered 2xx although consumer type is not allowed for the service
 13   token_scope_vs_call_mismatch    E9 share of calls whose token scope/aud differs from the called service
@@ -124,7 +124,7 @@ Notes:
   * E8 never stands alone: it adds "who really connected" to the other events, which is why its fields
     sit inside the NRF event rows.
   * The simulation only uses E1, E2, E7, E8 and E9. E3-E6 would make useful extra features, for example
-    discovery sweeps (E6) or s
+    discovery sweeps (E6) or subscription callbacks pointing outside your domain (E4).
 """
 from __future__ import annotations
 

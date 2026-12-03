@@ -2,7 +2,7 @@
 """Synthetic NRF / SBI telemetry for "rogue or changed NF registration + new NF-to-NF call edges".
 
 The generator writes the *raw* tables a real deployment would have (NRF access log, token log,
-SCP/mesh call roll-ups, inventory and change feed). `features.py` turns them into the 14 selected
+SCP/mesh call roll-ups, inventory and change feed). `NRF_features.py` turns them into the 14 selected
 features; no feature is computed here, and the ground truth lives only in labels.csv (episodes.csv is a reference list).
 
 Raw tables written to --out (CSV):
@@ -131,7 +131,7 @@ hijack	            A real NF address is changed	            UPDATE	        Somet
 privilege_widening	A real producer allow-list is widened	    UPDATE	        Yes
 lateral_edge	    A real NF calls a service it should not	    None	        Yes
 
-Usage:  python synthetic_data.py --out data --days 45 --baseline-days 10 --episodes 110 --seed 7
+Usage:  python NRF_synthetic_data.py --out data --days 45 --baseline-days 10 --episodes 110 --seed 7
 """
 from __future__ import annotations
 
