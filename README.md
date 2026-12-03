@@ -387,7 +387,8 @@ The field descriptions in this section refer to these elements by their exact na
 
 #### `change_feed.csv`
 
-**What it is:** the record of planned changes: one row per orchestrator event or maintenance window (193 rows: 180 orchestrator events and 13 maintenance windows). It lets the features tell whether an NRF change was expected.
+**What it is:** the record of planned changes: one row per orchestrator event or maintenance window (193 rows: 180 orchestrator events and 13 maintenance windows). It lets the features tell whether an NRF change was expected. 
+An orchestrator event is a record related to a change to an NF instance that was planned and carried out by the operator's automation. It stands in for what a real network would get from the NFV orchestrator (NFVO), Kubernetes audit logs, GitOps commits or change tickets.
 
 | Field | Meaning | How it is generated |
 |---|---|---|
