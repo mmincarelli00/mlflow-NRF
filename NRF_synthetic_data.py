@@ -3,7 +3,7 @@
 
 The generator writes the *raw* tables a real deployment would have (NRF access log, token log,
 SCP/mesh call roll-ups, inventory and change feed). `features.py` turns them into the 14 selected
-features; no feature is computed here, and the ground truth lives only in labels.csv / episodes.csv.
+features; no feature is computed here, and the ground truth lives only in labels.csv (episodes.csv is a reference list).
 
 Raw tables written to --out (CSV):
   inventory.csv               OSS resource inventory (TM Forum TMF639), 5GC element queried with NRM, NFVO:
@@ -15,7 +15,8 @@ Raw tables written to --out (CSV):
   token_requests.csv          E7: Nnrf_AccessToken requests per instance and hour
   sbi_calls.csv               E9: SCP/mesh roll-up per (hour, consumer, service, operation, token scope)
   producer_load.csv           requests received per instance and hour (defines the instance-hour universe)
-  labels.csv / episodes.csv   ground truth (anomaly episodes and benign changes)
+  labels.csv                  ground truth per instance-hour (anomaly episodes and benign changes)
+  episodes.csv                reference list of anomaly episodes (start/end); not read by any script
   meta.json                   start time, days, baseline length
 
 Benign "hard negatives" are generated on purpose: autoscale-out (incl. instances whose resource-inventory entry lags
@@ -481,6 +482,15 @@ class Simulator:
             getattr(self, f"_inj_{kind}")(ep, t, hrs, busy)
             self.episodes.append(dict(episode_id=ep, subtype=kind, start_window=self.T(hs)))
 
+    def episode_table(self) -> pd.DataFrame:
+        """Reference list of injected episodes (not read by features, training or tests).
+        end_window = end of the last anomalous hour of the episode, over all its instances."""
+        last: dict = {}
+        for (iid, h), (lab, _, ep) in self.lab.items():
+            if lab == 1 and ep:
+                last[ep] = max(last.get(ep, h), h)
+        return pd.DataFrame([dict(e, end_window=self.T(last[e["episode_id"]] + 1)) for e in self.episodes])
+
     def _pick(self, busy, hrs, types=None, kinds=("base",)):
         cands = [i for i in self.live(hrs[0], set(kinds)) if types is None or i["type"] in types]
         rng = self.rng
@@ -621,7 +631,7 @@ class Simulator:
             "nrf_events": events, "post_register_traffic": pd.DataFrame(self.post),
             "token_requests": pd.concat(self.token_frames, ignore_index=True),
             "sbi_calls": pd.concat(self.call_frames, ignore_index=True), "producer_load": load,
-            "labels": labels, "episodes": pd.DataFrame(self.episodes),
+            "labels": labels, "episodes": self.episode_table(),
         }
         for name, df in tables.items():
             df.to_csv(out / f"{name}.csv", index=False)

@@ -172,7 +172,7 @@ def load_raw(data_dir: str | Path) -> tuple[dict, dict]:
     dates = {
         "inventory": ["live_from", "known_from"], "change_feed": ["ts_start", "ts_end", "approved_from"], "nrf_events": ["ts"],
         "post_register_traffic": ["reg_ts"], "token_requests": ["window_start"], "sbi_calls": ["window_start"],
-        "producer_load": ["window_start"], "labels": ["window_start"], "episodes": ["start_window"], "policy_matrix": [],
+        "producer_load": ["window_start"], "labels": ["window_start"], "episodes": ["start_window", "end_window"], "policy_matrix": [],
     }
     raw = {}
     for name, cols in dates.items():

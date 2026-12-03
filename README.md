@@ -339,7 +339,7 @@ The **Events used** column shows which event tags (see [Event tags E1 to E9](#ev
 | `sbi_calls.csv` | E9 (token scope from the token issued at E7) | one row per hour, consumer instance, service, operation, token scope (85,654) | SCP or mesh access logs (E9) |
 | `producer_load.csv` | E9 | one row per live instance and hour (38,747) | Producer metrics or SCP logs grouped by destination |
 | `labels.csv` | none (ground truth) | one row per non-normal instance-hour (844) | SOC incidents, red-team or injected tests |
-| `episodes.csv` | none (ground truth) | one row per anomaly episode (110) | incident records |
+| `episodes.csv` | none (reference only, not read by any script) | one row per anomaly episode (110) | incident records |
 | `meta.json` | none (run settings) | one JSON object per dataset | Metadata of the collection or ingestion run (period covered, baseline length) |
 
 The next section describes every field of these tables.
@@ -515,13 +515,16 @@ When `NRF_features.py` joins the labels to the 38,745 instance-hours of `produce
 
 #### `episodes.csv`
 
-**What it is:** the list of injected attacks: one row per anomaly episode (110 rows). It is used to measure how many attacks were caught, not just how many hours.
+**What it is:** the list of injected attacks: one row per anomaly episode (110 rows), with when each one starts and ends.
+
+> **Reference only.** No script uses this table. `NRF_features.py` loads it with the other CSVs but never reads it, and `NRF_train.py` and `NRF_test.py` do not open it. Episode-level metrics (episode recall, detection per subtype) are computed from the `episode_id` column of `labels.csv`. The table is there for people: to list the injected anomalies or look up an episode such as `EP027` without filtering `labels.csv`.
 
 | Field | Meaning | How it is generated |
 |---|---|---|
 | `episode_id` | Episode identifier | `EP000` to `EP109`, numbered in the order of their drawn start times |
 | `subtype` | Anomaly type | Drawn by `inject()` with probabilities 0.25 rogue impostor, 0.15 duplicate ID, 0.20 hijack, 0.15 privilege widening, 0.25 lateral edge (`SUBTYPE_P`) |
 | `start_window` | Hour the episode starts | Uniform between the baseline end + 6 h and 14 h before the end; 25 % of impostor, duplicate-ID and privilege-widening episodes are moved into nearby *Maintenance windows*. Each episode lasts 2–6 hours. |
+| `end_window` | End of the episode: the end of its last anomalous hour (exclusive) | Derived from `labels.csv`: the latest anomalous hour labelled with this `episode_id`, over all its instances, plus 1 hour. Usually `start_window` + 2–6 hours. Shorter if the episode is cut by the end of the data. For privilege widening, the producer is labelled for 1 hour only, so `end_window` follows the consumer |
 
 #### `meta.json`
 
