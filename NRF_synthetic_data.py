@@ -277,8 +277,12 @@ class Simulator:
 
     def add_calls(self, hs, iid, ctype, service, op, n, token_service=None, p401=0.0005, p403=0.0, p5xx=0.002):
         hs, n = np.atleast_1d(hs), np.atleast_1d(n).astype(int)
-        n401, n403, n5 = (self.rng.binomial(n, p) for p in (p401, p403, p5xx))
-        n2 = np.clip(n - n401 - n403 - n5, 0, None)
+        # draw the outcomes one after another from the calls still unassigned, so that
+        # n_2xx + n_401 + n_403 + n_5xx == n_calls (independent draws could exceed n_calls)
+        n401 = self.rng.binomial(n, p401)
+        n403 = self.rng.binomial(n - n401, p403 / (1 - p401))
+        n5 = self.rng.binomial(n - n401 - n403, p5xx / (1 - p401 - p403))
+        n2 = n - n401 - n403 - n5
         self.call_frames.append(pd.DataFrame(dict(
             window_start=self.win(hs), nf_instance_id=iid, consumer_type=ctype, service=service, operation=op,
             token_scope_service=token_service or service, n_calls=n, n_2xx=n2, n_401=n401, n_403=n403, n_5xx=n5)))
