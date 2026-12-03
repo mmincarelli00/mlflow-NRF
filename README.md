@@ -335,10 +335,10 @@ The **Events used** column shows which event tags (see [Event tags E1 to E9](#ev
 | `change_feed.csv` | none (orchestration and change data) | one row per orchestrator event or maintenance window (193) | Orchestrator, GitOps, Kubernetes audit log, change calendar (ITSM) |
 | `nrf_events.csv` | E1, E2, E8 | one row per NRF registration or update (1,647) | NRF access or audit log (E1, E2) + TLS metadata (E8) |
 | `post_register_traffic.csv` | E1, E9 | one row per registration (258) | Join of E1 with the first E9 requests received |
-| `token_requests.csv` | E7, E8 | one row per instance and hour (27,051) | NRF token-endpoint log (E7) joined with E8 |
-| `sbi_calls.csv` | E9 (token scope from the token issued at E7) | one row per hour, consumer instance, service, operation, token scope (85,654) | SCP or mesh access logs (E9) |
-| `producer_load.csv` | E9 | one row per live instance and hour (38,747) | Producer metrics or SCP logs grouped by destination |
-| `labels.csv` | none (ground truth) | one row per non-normal instance-hour (844) | SOC incidents, red-team or injected tests |
+| `token_requests.csv` | E7, E8 | one row per instance and hour (27,049) | NRF token-endpoint log (E7) joined with E8 |
+| `sbi_calls.csv` | E9 (token scope from the token issued at E7) | one row per hour, consumer instance, service, operation, token scope (85,585) | SCP or mesh access logs (E9) |
+| `producer_load.csv` | E9 | one row per live instance and hour (38,725) | Producer metrics or SCP logs grouped by destination |
+| `labels.csv` | none (ground truth) | one row per non-normal instance-hour (821) | SOC incidents, red-team or injected tests |
 | `episodes.csv` | none (reference only, not read by any script) | one row per anomaly episode (110) | incident records |
 | `meta.json` | none (run settings) | one JSON object per dataset | Metadata of the collection or ingestion run (period covered, baseline length) |
 
@@ -440,7 +440,7 @@ With the current features, this has **no effect on the models**. A rotation chan
 
 #### `token_requests.csv`
 
-**What it is:** the access-token activity at the NRF: one row per consumer instance per hour (27,051 rows), with the number of token requests (E7) and how many claimed an identity different from the TLS certificate (E8). Written by `add_tokens()`. An instance-hour can have several rows (for example normal and attacker rows for a reused ID); `NRF_features.py` sums them.
+**What it is:** the access-token activity at the NRF: one row per consumer instance per hour (27,049 rows), with the number of token requests (E7) and how many claimed an identity different from the TLS certificate (E8). Written by `add_tokens()`. An instance-hour can have several rows (for example normal and attacker rows for a reused ID); `NRF_features.py` sums them.
 
 | Field | Meaning | How it is generated |
 |---|---|---|
@@ -451,7 +451,7 @@ With the current features, this has **no effect on the models**. A rotation chan
 
 #### `sbi_calls.csv`
 
-**What it is:** the NF-to-NF service calls seen by the SCP: one row per hour, consumer instance, call edge and token scope (85,654 rows), with call counts by response status (E9). Written by `add_calls()`.
+**What it is:** the NF-to-NF service calls seen by the SCP: one row per hour, consumer instance, call edge and token scope (85,585 rows), with call counts by response status (E9). Written by `add_calls()`.
 
 | Field | Meaning | How it is generated |
 |---|---|---|
@@ -461,12 +461,12 @@ With the current features, this has **no effect on the models**. A rotation chan
 | `service`, `operation` | Called service and operation template | Normal calls: each edge of `EDGES` for the caller's type; attacks and feature trials: a service the type is not allowed to call, chosen by `violating_edge()`, with its operation from `SERVICE_OP` |
 | `token_scope_service` | Service the presented token was issued for | Equal to `service`, except misused tokens: the caller's own first service in `EDGES` in 60 % of forbidden-call streams and 50 % of privilege-widening streams |
 | `n_calls` | Calls in the hour | Normal: Poisson(edge rate × *Day/night curve* × *Random noise* × *Ramp-up*), rates from 60 to 800 per hour; feature trials Poisson(30–150); impostors copy their type's edges at Poisson(30); forbidden calls: 3–12 (low-and-slow), 30–400 (enforcement gap), 20–150 (probing), 30–300 (privilege widening), and 15–60 when impostors, duplicate IDs or hijacks also make forbidden calls |
-| `n_401`, `n_403`, `n_5xx` | Unauthorised, forbidden and server-error responses | *Random noise* binomial draws: normal 0.05 % / 0 % / 0.2 %; enforcement gap 1 % / 3 % / 0.2 %; probing 5 % / 90 % / 0.2 %; privilege widening 1 % / 2 % / 0.2 % |
-| `n_2xx` | Successful responses | `n_calls − n_401 − n_403 − n_5xx`, never below 0 |
+| `n_401`, `n_403`, `n_5xx` | Unauthorised, forbidden and server-error responses | *Random noise* binomial draws made one after another, each from the calls not yet assigned, so the four status counts always add up to `n_calls`. Expected shares: normal 0.05 % / 0 % / 0.2 %; enforcement gap 1 % / 3 % / 0.2 %; probing 5 % / 90 % / 0.2 %; privilege widening 1 % / 2 % / 0.2 % |
+| `n_2xx` | Successful responses | `n_calls − n_401 − n_403 − n_5xx` |
 
 #### `producer_load.csv`
 
-**What it is:** the traffic received by each NF: one row per live NF instance per hour (38,747 rows). These rows also define the instance-hours on which the features and models are computed.
+**What it is:** the traffic received by each NF: one row per live NF instance per hour (38,725 rows). These rows also define the instance-hours on which the features and models are computed.
 
 | Field | Meaning | How it is generated |
 |---|---|---|
@@ -476,7 +476,7 @@ With the current features, this has **no effect on the models**. A rotation chan
 
 #### `labels.csv`
 
-**What it is:** the ground truth: one row per instance-hour that is not plain normal (844 rows: 453 anomalous hours and 391 benign-change hours). It is used only to train and score the models, never as a model input.
+**What it is:** the ground truth: one row per instance-hour that is not plain normal (821 rows: 428 anomalous hours and 393 benign-change hours). It is used only to train and score the models, never as a model input.
 
 | Field | Meaning | How it is generated |
 |---|---|---|
@@ -489,49 +489,49 @@ With the current features, this has **no effect on the models**. A rotation chan
 
 | Kind | Rows in `labels.csv` | `label` | `subtype` | Count (default dataset) |
 |---|---|---|---|---|
-| Anomaly | yes | 1 | the attack type, e.g. `hijack` | 453 |
-| Benign change | yes | **0** | `benign_…`, e.g. `benign_nrf_resync` | **391** |
-| Plain normal | **no** | 0 (filled in by `NRF_features.py`) | `normal` (filled in) | 37,901 |
+| Anomaly | yes | 1 | the attack type, e.g. `hijack` | 428 |
+| Benign change | yes | **0** | `benign_…`, e.g. `benign_nrf_resync` | **393** |
+| Plain normal | **no** | 0 (filled in by `NRF_features.py`) | `normal` (filled in) | 37,904 |
 
-The 391 benign-change rows break down as:
+The 393 benign-change rows break down as:
 
 | Subtype | Rows |
 |---|---|
 | `benign_nrf_resync` | 112 |
 | `benign_remediation` | 55 |
-| `benign_feature_trial` | 47 |
+| `benign_feature_trial` | 48 |
 | `benign_inventory_lag` | 45 |
-| `benign_rolling_upgrade` | 45 |
-| `benign_pod_reschedule` | 38 |
+| `benign_rolling_upgrade` | 44 |
+| `benign_pod_reschedule` | 39 |
 | `benign_cert_rotation` | 15 |
 | `benign_nf_introduction` | 12 |
-| `benign_slice_launch` | 9 |
+| `benign_slice_launch` | 10 |
 | `benign_dr_failover` | 9 |
 | `benign_autoscale` | 4 |
 
 Benign-change hours are written although their label is 0 because they are the **hard negatives**: legitimate events designed to look suspicious. Keeping their subtype lets the evaluation measure false alarms per benign change (see the benign false-alarm table in the results).
 
-When `NRF_features.py` joins the labels to the 38,745 instance-hours of `producer_load.csv`, every hour missing from `labels.csv` gets `label = 0` and `subtype = "normal"`.
+When `NRF_features.py` joins the labels to the 38,725 instance-hours of `producer_load.csv`, every hour missing from `labels.csv` gets `label = 0` and `subtype = "normal"`.
 
-**Example: one episode in `labels.csv`, and how `end_window` is derived.** Episode `EP029` (default dataset) is a 3-hour privilege widening. The producer `udr-03` has its allow-list widened at 08:00, and the consumer `upf-03`, which is not allowed to call the UDR, uses the new access for three hours. Its rows in `labels.csv`:
+**Example: one episode in `labels.csv`, and how `end_window` is derived.** Episode `EP045` (default dataset) is a 3-hour privilege widening. The producer `ausf-01` has its allow-list widened at 16:00, and the consumer `upf-06`, which is not allowed to call the AUSF, uses the new access for three hours. Its rows in `labels.csv`:
 
 | nf_instance_id | window_start | label | subtype | episode_id |
 |---|---|---|---|---|
-| `udr-03` (producer) | 2026-01-22 08:00 | 1 | `privilege_widening` | `EP029` |
-| `upf-03` (consumer) | 2026-01-22 08:00 | 1 | `privilege_widening` | `EP029` |
-| `upf-03` (consumer) | 2026-01-22 09:00 | 1 | `privilege_widening` | `EP029` |
-| `upf-03` (consumer) | 2026-01-22 10:00 | 1 | `privilege_widening` | `EP029` |
-| `udr-03` (producer) | 2026-01-22 11:00 | 0 | `benign_remediation` | (empty) |
+| `ausf-01` (producer) | 2026-01-27 16:00 | 1 | `privilege_widening` | `EP045` |
+| `upf-06` (consumer) | 2026-01-27 16:00 | 1 | `privilege_widening` | `EP045` |
+| `upf-06` (consumer) | 2026-01-27 17:00 | 1 | `privilege_widening` | `EP045` |
+| `upf-06` (consumer) | 2026-01-27 18:00 | 1 | `privilege_widening` | `EP045` |
+| `ausf-01` (producer) | 2026-01-27 19:00 | 0 | `benign_remediation` | (empty) |
 
 - The producer is labelled for 1 hour only (the hour of the profile update); the consumer for the whole episode.
 - After the episode, the operator restores the allow-list: a benign remediation hour with `label = 0` and no `episode_id`.
 
 `end_window` in `episodes.csv` is computed from these rows:
-1. Keep the rows with `label = 1` and `episode_id = EP029`; the remediation row is excluded.
-2. Take the latest `window_start` over all instances: 10:00, from the consumer.
-3. Add 1 hour, because each `window_start` is the start of an hourly window: `end_window` = 11:00.
+1. Keep the rows with `label = 1` and `episode_id = EP045`; the remediation row is excluded.
+2. Take the latest `window_start` over all instances: 18:00, from the consumer.
+3. Add 1 hour, because each `window_start` is the start of an hourly window: `end_window` = 19:00.
 
-So `EP029` covers `start_window ≤ hour < end_window`, 08:00 to 11:00: 3 hours, with 4 anomalous rows. The same calculation for all episodes in pandas:
+So `EP045` covers `start_window ≤ hour < end_window`, 16:00 to 19:00: 3 hours, with 4 anomalous rows. The same calculation for all episodes in pandas:
 
 ```python
 lab = pd.read_csv("data/labels.csv", parse_dates=["window_start"])
@@ -601,26 +601,35 @@ The random seed (`--seed`) is not stored.
 
 ## 5. The 14 features
 
-`NRF_features.py` produces one row per NF instance per hour with **14 features in 16 columns** (items 5 and 10 each have two columns). Event features are neutral in hours without an event. State features (address, certificate) are carried forward until the next NRF event.
+`NRF_features.py` produces one row per NF instance per hour with **14 features in 16 columns** (items 5 and 10 each have two columns). The rows are the instance-hours of `producer_load.csv` (38,725 in the default dataset).
 
-| # | Column | Definition | Source events |
-|---|---|---|---|
-| 1 | `id_in_inventory` | Instance ID known to the resource inventory at that hour | E1/E2 + inventory |
-| 2 | `addr_in_inventory` | Registered FQDN and IP match the approved ones (state) | E1/E2 + inventory |
-| 3 | `cert_matches_profile` | Certificate SAN equals the registered FQDN (state) | E8 + E1/E2 |
-| 4 | `second_source_for_id` | Same ID seen with a different certificate or source IP than its previous event, held 6 h | E1/E2 + E8 |
-| 5 | `orch_event_matched` | Material change matched by an orchestrator event within ±10 min | E1/E2 + orchestrator |
-| 5 | `in_change_window` | Material change inside a maintenance window | E1/E2 + calendar |
-| 6 | `diff_risk_score` | Sum of risk weights of the changed profile paths (addresses and allow-lists high, load low) | E2 / E1 |
-| 7 | `allowlist_widened` | Entries added to the profile allow-lists | E1/E2 |
-| 8 | `ranges_added` | SUPI ranges, TAIs, S-NSSAIs and similar added | E1/E2 |
-| 9 | `token_sub_matches_cert` | All token requests came from the identity they claimed | E7 + E8 |
-| 10 | `time_to_first_traffic_s` | Seconds from registration to the first request received (capped at 3600) | E1 + E9 |
-| 10 | `new_instance_traffic_share_10m` | Share of the NF type's traffic served in the 10 minutes after registration | E1 + E9 |
-| 11 | `edge_is_new` | Call rows on edges not seen in the 10-day baseline and not approved by a change | E9 |
-| 12 | `edge_policy_violation` | Call rows answered 2xx although the consumer type is not allowed for the service | E9 + policy |
-| 13 | `token_scope_vs_call_mismatch` | Share of calls whose token was issued for a different service | E9 (+ E7) |
-| 14 | `edge_403_ratio` | Share of denied calls (401 + 403) on new edges | E9 |
+How the columns are filled:
+- **Event features** (items 4–8 and 10) are computed for each NRF event (E1/E2) or registration, then combined per instance-hour (max, min, sum or last, as stated below). In hours without an event they take a **neutral value**: `orch_event_matched = in_change_window = 1`, scores and counts `0`, `time_to_first_traffic_s = 3600`.
+- **State features** (`addr_in_inventory`, `cert_matches_profile`) keep the value of the instance's latest NRF event until the next one, and are 1 before its first event.
+- **Hourly features** (items 1, 9, 11–14) are computed directly for every hour from the inventory, token and call tables. Without token or call rows they are neutral (`token_sub_matches_cert = 1`, the edge features 0).
+
+A **material change** is a `REGISTER`, or an `UPDATE` whose `diff_risk_score` is at least 3 (`MATERIAL_SCORE`). Routine updates (`/load`, `/capacity`, certificate rotations, pod reschedules with no changed path) are not material, so they need no orchestrator event or maintenance window.
+
+The **Range** column gives the possible values, the value that means "nothing suspicious" (✓), and the values seen in the default dataset (`--seed 7`) with the number of rows that differ from the neutral value.
+
+| # | Column | Definition | Range | Source events |
+|---|---|---|---|---|
+| 1 | `id_in_inventory` | 1 if the instance ID has an entry in `inventory.csv` and the hour is at or after its `known_from` hour; 0 otherwise. Checked for every hour, with or without an event. It is 0 for a rogue impostor with a new ID, and for the first 24 h of an instance with inventory lag. A reserved ID passes, because only `known_from` is checked, not `live_from` (see [Limitations](#12-limitations)). | {0, 1}; ✓ = 1<br>Default dataset: 111 rows at 0 | E1/E2 + inventory |
+| 2 | `addr_in_inventory` | At each NRF event: 1 if the registered `profile_fqdn` equals the inventory FQDN **and** `profile_ip` is one of the approved IPs (primary or DR) **and** the event is at or after `known_from`; otherwise 0. Several events in an hour: the last one counts. State: carried forward until the instance's next event. | {0, 1}; ✓ = 1<br>Default dataset: 377 rows at 0 | E1/E2 + inventory |
+| 3 | `cert_matches_profile` | At each NRF event: 1 if the TLS client certificate SAN (`cert_san`) equals the FQDN registered in the profile (`profile_fqdn`), else 0. Last event of the hour counts. State: carried forward until the next event. It checks that the certificate fits the profile, not that the profile is approved (that is item 2). | {0, 1}; ✓ = 1<br>Default dataset: 127 rows at 0 | E8 + E1/E2 |
+| 4 | `second_source_for_id` | At each NRF event: 1 if the certificate fingerprint (`cert_fp`) **or** the source IP (`src_ip`) differs from those of the previous event of the same instance ID; the first event of an ID is never flagged. Max over the hour's events, then held for 6 hours (`SECOND_SOURCE_HOLD_H`: the event hour and the 5 following hours). Raised by duplicate IDs and hijacks, but also by certificate rotations, pod reschedules and DR failovers. | {0, 1}; ✓ = 0<br>Default dataset: 942 rows at 1 | E1/E2 + E8 |
+| 5 | `orch_event_matched` | For each **material** event: 1 if `change_feed.csv` has an `orchestrator_event` for the same instance whose `ts_start` is within ±10 minutes of the event, else 0. Non-material events count as 1. Min over the hour's events, so a single unmatched material change gives 0. Neutral 1. | {0, 1}; ✓ = 1<br>Default dataset: 207 rows at 0 | E1/E2 + orchestrator |
+| 5 | `in_change_window` | For each **material** event: 1 if its time falls inside a `maintenance_window` of the change feed (Tuesday and Thursday 01:00–05:00, bounds included), else 0. Non-material events count as 1. Min over the hour's events. Neutral 1. | {0, 1}; ✓ = 1<br>Default dataset: 263 rows at 0 | E1/E2 + calendar |
+| 6 | `diff_risk_score` | For each event: sum of the risk weights (`FIELD_RISK`) of the paths in `changed_paths`. Weights: `*new*` (registration) 6; `/fqdn`, `/ipv4Addresses`, `/nfServiceEndpoints` 5; subscriber ranges (`…/supiRanges`, `/pcfInfo/supiRangeList`) and allow-lists (`/allowedNfTypes`, `/allowedNssais`, `/allowedOperationsPerNfType`) 4; `/nfServices`, `/amfInfo/taiList`, `/smfInfo/sNssaiSmfInfoList`, `/sNssais` 2; `/priority`, `/heartBeatTimer`, `/supportedFeatures` and any unlisted path 1; `/capacity` 0.5; `/load` 0.1; no changed path 0. Max over the hour's events. A score of 3 or more makes an update material. | ≥ 0, no upper bound (sum of weights); ✓ = 0<br>Default dataset: {0, 0.1, 0.6, 1, 2, 4, 5, 6, 8, 10}; 1,483 rows above 0, mostly routine `/load` updates | E2 / E1 |
+| 7 | `allowlist_widened` | Sum over the hour's events of `n_allowlist_added`: the number of entries added to the profile's authorisation lists (`allowedNfTypes`, `allowedNfDomains`, `allowedNssais`, `allowedOperationsPerNfType`). Each entry counts 1. | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–4; 29 rows above 0 | E1/E2 |
+| 8 | `ranges_added` | Sum over the hour's events of `n_ranges_added`: the number of SUPI or GPSI ranges, TAIs, DNNs or S-NSSAIs added to the profile. Raised by privilege widening and rogue impostors, and by slice launches (benign). | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–3; 36 rows above 0 | E1/E2 |
+| 9 | `token_sub_matches_cert` | 1 if none of the instance's access-token requests in the hour claimed an identity different from its TLS certificate (sum of `n_sub_mismatch` = 0), else 0. Neutral 1 for instances that request no tokens (pure producers such as UDR, NSSF, UPF). The normal background has a mismatch in about 0.3 % of consumer hours. | {0, 1}; ✓ = 1<br>Default dataset: 236 rows at 0 | E7 + E8 |
+| 10 | `time_to_first_traffic_s` | For each registration (`REGISTER`) in the hour: seconds from registration until the first request reached the instance (`ttft_s`), set to 3600 if missing and capped at 3600 (`TTFT_CAP_S`). Min over the hour's registrations. Neutral 3600 in hours without a registration; updates have no value. Short times mean traffic was pulled at once: normal after an NRF restart (1–4 s) or a DR switch, suspicious for a new instance. | 0–3600 seconds; ✓ = 3600 (no registration)<br>Default dataset: about 1 s to 3600 s; 257 rows below 3600 | E1 + E9 |
+| 10 | `new_instance_traffic_share_10m` | For each registration in the hour: `requests_10m / type_requests_10m`, the share of all requests to the NF type that this instance received in the 10 minutes after registering (denominator at least 1). Max over the hour's registrations. Neutral 0. It depends on the number of peers: an instance with one peer normally gets about 0.5. | 0–1 in practice (not clipped here; `risk_matrix()` clips it to 1); ✓ = 0<br>Default dataset: 0–0.58; 255 rows above 0 | E1 + E9 |
+| 11 | `edge_is_new` | Number of the instance's rows in `sbi_calls.csv` for that hour whose call edge (`consumer_type \| service \| operation`) was never seen during the 10-day baseline by any instance, and is not approved by a change (`approved_edges` of the change feed, from `approved_from` onwards). It counts rows, one per edge and token scope, not calls and not distinct edges. | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–2; 291 rows above 0 | E9 |
+| 12 | `edge_policy_violation` | Number of the instance's call rows in the hour whose `(service, consumer_type)` pair is **not** in `policy_matrix.csv` and that had at least one 2xx response, i.e. a forbidden call that succeeded. Unlike item 11, it does not depend on the baseline, and it also flags feature trials missing from a stale policy matrix. | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–1; 262 rows above 0 | E9 + policy |
+| 13 | `token_scope_vs_call_mismatch` | Calls made with a token issued for another service (`token_scope_service ≠ service`) divided by all the instance's calls in the hour (denominator at least 1). Covers all edges, new or not. Neutral 0 for instances with no calls. | 0–1 (ratio); ✓ = 0<br>Default dataset: 0–1; 142 rows above 0 | E9 (+ E7) |
+| 14 | `edge_403_ratio` | Denied calls (`n_401 + n_403`) on new edges (item 11) divided by all calls on new edges, in the hour. 0 when the instance made no calls on new edges. Despite the name it includes 401. High for probing (most calls refused), low when a forbidden call succeeds. | 0–1 (ratio); ✓ = 0<br>Default dataset: 0–1; 206 rows above 0 | E9 |
 
 Before modelling, `risk_matrix()` turns the 16 columns into inputs where **higher always means more suspicious**: "good = 1" flags are inverted, counts are log-scaled (`log1p`), time to first traffic becomes `1 / (1 + t/60)`, and ratios stay as they are.
 
@@ -670,9 +679,9 @@ The details below describe each type and its variants. The examples are real epi
 | Episode | Variant | Registration | Result |
 |---|---|---|---|
 | EP004 | Noisy | `smf-eda2` registers as `smf-eda2.lab.example.net` from `10.236.85.169`, priority 1 | First request after 69 s, 25 % of the SMF traffic |
-| EP014 | Noisy | `pcf-134f` registers as `pcf-134f.lab.example.net` from `10.201.138.161`, claiming 2 ranges and 1 allow-list entry | First request after 64 s, 37 % of the PCF traffic |
+| EP074 | Noisy | `udm-4959` registers as `udm-4959.lab.example.net` from `10.241.46.197`, claiming 1 range and 2 allow-list entries | First request after 73 s, 52 % of the UDM traffic |
 | EP009 | Stealth | `udr-64d8` registers as `udr-64d8.5gc.mnc001.mcc001.3gppnetwork.org` from `10.226.132.218`, certificate name `localhost`, claiming 2 ranges | First request after 544 s, 4 % share |
-| EP068 | Reserved | `smf-09` (reserved, never deployed) registers from its approved IP `10.11.0.9` with a matching certificate name, claiming 2 ranges | First request after 462 s, 6 % share |
+| EP022 | Reserved | `udm-06` (reserved, never deployed) registers from its approved IP `10.12.0.6` with a matching certificate name, claiming 1 range | First request after 813 s, 9 % share |
 
 > Modelling note: all three variants register with priority 1 and capacity 65000. In a real network the stealth and reserved variants would therefore also attract traffic quickly; their slow ramp-up is a choice made to make them harder to detect.
 
@@ -691,8 +700,8 @@ The details below describe each type and its variants. The examples are real epi
 
 | Sub-case | Episodes | Description |
 |---|---|---|
-| Same FQDN | 11 | Registers with the real FQDN, only the address changes |
-| Look-alike FQDN | 9 | Registers a look-alike FQDN (`<id>.5gc-b.mnc001.mcc001.3gppnetwork.org`) |
+| Same FQDN | 12 | Registers with the real FQDN, only the address changes |
+| Look-alike FQDN | 8 | Registers a look-alike FQDN (`<id>.5gc-b.mnc001.mcc001.3gppnetwork.org`) |
 
 In both, the certificate name matches the registered FQDN in half the cases; otherwise it is `localhost`. It is spotted mainly by `second_source_for_id` (same ID, different certificate and source), an address not in the inventory and the missing orchestration.
 
@@ -700,7 +709,7 @@ In both, the certificate name matches the registered FQDN in half the cases; oth
 
 | Episode | Sub-case | Registration | Result |
 |---|---|---|---|
-| EP027 | Same FQDN | `ausf-02` re-registered from `10.242.206.29` with its real FQDN, certificate name `localhost` | First request after 97 s, 36 % of the AUSF traffic |
+| EP026 | Same FQDN | `udr-01` re-registered from `10.243.170.172` with its real FQDN, certificate name `localhost` | First request after 16 s, 13 % of the UDR traffic |
 | EP007 | Look-alike FQDN | `ausf-02` re-registered as `ausf-02.5gc-b.mnc001.mcc001.3gppnetwork.org` from `10.200.61.3`, certificate issued for the look-alike name | First request after 81 s, 23 % share |
 
 #### `hijack`: a real NF's address is changed
@@ -718,15 +727,15 @@ In both, the certificate name matches the registered FQDN in half the cases; oth
 
 | Variant | Episodes | Description | How it is spotted |
 |---|---|---|---|
-| Foreign IP | 10 | Moves the profile to a foreign IP. In 6 of them the FQDN also changes to a look-alike (`<id>.5gc-x…`); the certificate name is wrong in 30 % and the fingerprint new in 30 % of cases | Unknown address, second source, no orchestration, sometimes a certificate mismatch |
-| Stealth (DR IP) | 9 | Moves the profile to the instance's **approved DR IP**, keeping the real FQDN and the stolen real certificate | Hard: address and certificate checks pass; only the second source, the missing orchestration and the time outside maintenance windows remain. Its benign twin is a real DR failover, which is orchestrated |
+| Foreign IP | 11 | Moves the profile to a foreign IP. In 6 of them the FQDN also changes to a look-alike (`<id>.5gc-x…`); the certificate name is wrong in 30 % and the fingerprint new in 30 % of cases | Unknown address, second source, no orchestration, sometimes a certificate mismatch |
+| Stealth (DR IP) | 8 | Moves the profile to the instance's **approved DR IP**, keeping the real FQDN and the stolen real certificate | Hard: address and certificate checks pass; only the second source, the missing orchestration and the time outside maintenance windows remain. Its benign twin is a real DR failover, which is orchestrated |
 
 **Examples.**
 
 | Episode | Variant | Update |
 |---|---|---|
 | EP001 | Foreign IP | `amf-04`'s address changed to `10.214.190.105`, same FQDN, real certificate name |
-| EP013 | Foreign IP, FQDN changed | `udr-01` changed to `udr-01.5gc-x.mnc001.mcc001.3gppnetwork.org` at `10.200.89.244` (`/fqdn;/ipv4Addresses`) |
+| EP013 | Foreign IP, FQDN changed | `udr-03` changed to `udr-03.5gc-x.mnc001.mcc001.3gppnetwork.org` at `10.207.196.101` (`/fqdn;/ipv4Addresses`) |
 | EP015 | Stealth (DR IP) | `smf-02` moved to its approved DR IP `10.111.0.2`, same FQDN and certificate |
 
 #### `privilege_widening`: a producer's allow-list is widened
@@ -734,7 +743,7 @@ In both, the certificate name matches the registered FQDN in half the cases; oth
 **What happens.** A producer's profile is changed so that an NF type that should not call it becomes allowed. The NRF then issues that type access tokens, and its calls are formally authorised. This can come from a compromised management path or a malicious change.
 
 **How it is simulated.**
-- The producer (a UDM, UDR, AUSF or PCF) sends an `UPDATE` from its **own legitimate identity**, adding 1–4 entries to `allowedNfTypes`; in 10 of the 16 episodes it also adds 1–3 SUPI ranges to its own range list (`/udmInfo/supiRanges`, `/udrInfo/supiRanges`, `/ausfInfo/supiRanges` or `/pcfInfo/supiRangeList`). No orchestrator event.
+- The producer (a UDM, UDR, AUSF or PCF) sends an `UPDATE` from its **own legitimate identity**, adding 1–4 entries to `allowedNfTypes`; in 8 of the 16 episodes it also adds 1–3 SUPI ranges to its own range list (`/udmInfo/supiRanges`, `/udrInfo/supiRanges`, `/ausfInfo/supiRanges` or `/pcfInfo/supiRangeList`). No orchestrator event.
 - A consumer instance of a previously forbidden type then calls one of the producer's services for the rest of the episode, 30–300 calls per hour, almost all answered 2xx (2 % refused); in 50 % of episodes it uses a token issued for another service.
 - Both instances are labelled with the same episode: the producer's update hour and the consumer's call hours.
 - An orchestrated remediation reverts the allow-list.
@@ -746,7 +755,7 @@ It is spotted by `allowlist_widened`, `ranges_added` and the missing orchestrati
 | Episode | Producer update | Consumer calls |
 |---|---|---|
 | EP010 | `udm-04` adds 2 allow-list entries and 3 SUPI ranges | `pcf-01` (a PCF, not allowed on this service) makes 339 `Nudm_EventExposure` `POST /{ueIdentity}/subscriptions` calls in 2 hours, 333 answered 2xx |
-| EP067 | `udr-03` adds 3 allow-list entries and 1 SUPI range | `upf-02` (a UPF) makes 407 `Nudr_DR` `GET /subscription-data/{ueId}/provisioned-data` calls in 2 hours, 392 answered 2xx, with a token issued for `Nudm_SDM` |
+| EP029 | `udm-02` adds 1 allow-list entry and 1 SUPI range | `upf-04` (a UPF) makes 971 `Nudm_EventExposure` `POST /{ueIdentity}/subscriptions` calls in 6 hours, 948 answered 2xx, with a token issued for `Nudm_SDM` |
 
 #### `lateral_edge`: a real NF calls a service it should not
 
@@ -768,10 +777,10 @@ It is spotted by `allowlist_widened`, `ranges_added` and the missing orchestrati
 
 | Episode | Variant | Calls |
 |---|---|---|
-| EP055 | Enforcement gap | `amf-01` → `Nudr_DR` `GET /subscription-data/{ueId}/provisioned-data`: 586 calls in 2 hours, 555 answered 2xx |
-| EP099 | Probing | `amf-01` → `Npcf_PolicyAuthorization` `POST /app-sessions`: 338 calls in 3 hours, 306 refused with 403, token issued for `Nausf_UEAuthentication` |
-| EP039 | Low-and-slow, enforcement gap | `amf-01` → `Nudm_EventExposure` `POST /{ueIdentity}/subscriptions`: 42 calls in 3 hours (14 per hour), 41 answered 2xx, token issued for `Nausf_UEAuthentication` |
-| EP036 | Low-and-slow, probing | `smf-03` → `Nudm_EventExposure`: 33 calls in 6 hours, 30 refused with 403 |
+| EP049 | Enforcement gap | `upf-01` → `Nudm_UECM` `PUT /{ueId}/registrations/amf-3gpp-access`: 713 calls in 2 hours, 686 answered 2xx |
+| EP055 | Probing | `smf-01` → `Nnssf_NSSelection` `GET /network-slice-information`: 729 calls in 5 hours, 641 refused with 403, token issued for `Nudm_SDM` |
+| EP108 | Low-and-slow, enforcement gap | `ausf-03` → `Nnssf_NSSelection` `GET /network-slice-information`: 41 calls in 5 hours (about 8 per hour), all answered 2xx, token issued for `Nudm_UEAuthentication` |
+| EP012 | Low-and-slow, probing | `ausf-01` → `Nudm_SDM` `GET /{supi}/am-data`: 16 calls in 2 hours, 14 refused with 403 |
 
 ### Benign changes generated on purpose
 
@@ -782,13 +791,13 @@ Each benign change is labelled in `labels.csv` with `label = 0` and the subtype 
 | Autoscale | `benign_autoscale` | 4 | A new instance registers; it is orchestrated and its traffic ramps up slowly |
 | NEF go-live | `benign_nf_introduction` | 12 | A new NF type registers and creates new call edges, approved by the change ticket only 6 hours later (labelled for those 6 hours) |
 | Inventory lag (24 h) | `benign_inventory_lag` | 45 | Unknown ID and address for a day, although the deployment is orchestrated (labelled for 24 hours) |
-| Rolling upgrade | `benign_rolling_upgrade` | 45 | Re-registration, sometimes with changed supported features |
-| Slice and TAI additions (slice launch) | `benign_slice_launch` | 9 | 1–3 TAIs (AMF) or slices (SMF, UDM, PCF) added to the profile, sometimes one allow-list entry |
+| Rolling upgrade | `benign_rolling_upgrade` | 44 | Re-registration, sometimes with changed supported features |
+| Slice and TAI additions (slice launch) | `benign_slice_launch` | 10 | 1–3 TAIs (AMF) or slices (SMF, UDM, PCF) added to the profile, sometimes one allow-list entry |
 | DR failover and failback | `benign_dr_failover` | 9 | Address change to the DR site and back, and a new source for the ID |
 | NRF restart | `benign_nrf_resync` | 112 | Every NF re-registers within minutes, without orchestration, with very fast traffic |
 | Certificate rotation | `benign_cert_rotation` | 15 | New certificate fingerprint for the same ID; 70 % of rotations have an orchestrator record |
-| Pod reschedule | `benign_pod_reschedule` | 38 | Heartbeat from a new source IP for the same ID, without orchestration |
-| Feature trial (6 h) | `benign_feature_trial` | 47 | New edge answered 2xx but missing from a stale policy matrix (labelled for 6 hours) |
+| Pod reschedule | `benign_pod_reschedule` | 39 | Heartbeat from a new source IP for the same ID, without orchestration |
+| Feature trial (6 h) | `benign_feature_trial` | 48 | New edge answered 2xx but missing from a stale policy matrix (labelled for 6 hours) |
 | Remediation | `benign_remediation` | 55 | Orchestrated restore of an address or allow-list right after a duplicate-ID, hijack or privilege-widening episode |
 | Late orchestrator events (8 %) | none: not labelled | – | Not a separate event: 8 % of orchestrator records of other planned changes are timestamped 12–40 minutes off, so the orchestration match fails although the change was planned |
 
@@ -882,14 +891,14 @@ The mix covers statistics, unsupervised trees, density, supervised learning, exp
 
 ### Time interval split
 
-- **Unit:** one row per NF instance per hour (38,745 rows).
+- **Unit:** one row per NF instance per hour (38,725 rows).
 - **Time-based split**, never random, so that hours of the same episode never leak between splits:
 
 | Split | Period | Rows | Anomalous rows | Episodes | Used for |
 |---|---|---|---|---|---|
-| Train | 5 Jan – 1 Feb (includes the 10-day clean baseline, 5–14 Jan) | 23,117 | 239 | 60 | Fitting the models |
-| Validation | 2–8 Feb | 6,166 | 103 | 22 | Choosing hyper-parameters and freezing the alert threshold |
-| Test | 9–18 Feb | 9,462 | 111 | 28 | Final, untouched scoring and comparison |
+| Train | 5 Jan – 1 Feb (includes the 10-day clean baseline, 5–14 Jan) | 23,114 | 239 | 60 | Fitting the models |
+| Validation | 2–8 Feb | 6,156 | 83 | 23 | Choosing hyper-parameters and freezing the alert threshold |
+| Test | 9–18 Feb | 9,455 | 106 | 27 | Final, untouched scoring and comparison |
 
 - **Best trial per family:** highest validation PR-AUC (ties: episode recall).
 - **Alert threshold:** the score exceeded by only 0.5 % of validation's normal rows, then frozen for test.
@@ -911,6 +920,8 @@ The mix covers statistics, unsupervised trees, density, supervised learning, exp
 ---
 
 ## 10. Results
+
+> **To be refreshed.** The tables and comments in this section come from the dataset generated before the fix to `add_calls()` in `NRF_synthetic_data.py` (401, 403 and 5xx responses are now drawn one after another, so they can no longer add up to more than `n_calls`). The fix changes the random draws, so the default dataset is different. Rerun `NRF_train.py` and `NRF_test.py` and replace the figures below. In the new data the test period has 27 episodes (5 hijacks) and still contains the two NRF restarts (79 benign hours), while validation has none.
 
 Seed 7, default settings. Thresholds were frozen on validation.
 
