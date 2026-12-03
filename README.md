@@ -608,7 +608,48 @@ How the columns are filled:
 - **State features** (`addr_in_inventory`, `cert_matches_profile`) keep the value of the instance's latest NRF event until the next one, and are 1 before its first event.
 - **Hourly features** (items 1, 9, 11–14) are computed directly for every hour from the inventory, token and call tables. Without token or call rows they are neutral (`token_sub_matches_cert = 1`, the edge features 0).
 
-A **material change** is a `REGISTER`, or an `UPDATE` whose `diff_risk_score` is at least 3 (`MATERIAL_SCORE`). Routine updates (`/load`, `/capacity`, certificate rotations, pod reschedules with no changed path) are not material, so they need no orchestrator event or maintenance window.
+### How `diff_risk_score` is calculated
+
+`diff_risk_score` measures **how risky a profile change is, from which fields it touched**. It does not look at the new values: moving an address to the approved DR IP scores the same as moving it to an attacker's IP. Whether the new values are approved is checked by other features, such as `addr_in_inventory`.
+
+1. **Per NRF event.** `_diff_score()` splits the event's `changed_paths` on `;` and adds the risk weight of each path, taken from `FIELD_RISK`. A path missing from the table counts 1; an event with no changed path counts 0.
+2. **Per instance-hour.** If an instance has several events in the same hour, the highest score is kept, not the sum, so one risky change is not diluted by routine updates. Hours without an event get 0.
+
+| Weight | Changed paths | Why |
+|---|---|---|
+| 6 | `*new*` (first registration) | A whole new profile appears |
+| 5 | `/fqdn`, `/ipv4Addresses`, `/nfServiceEndpoints` | Redirects traffic to another address |
+| 4 | `/udmInfo/supiRanges`, `/udrInfo/supiRanges`, `/ausfInfo/supiRanges`, `/pcfInfo/supiRangeList` | Changes whose subscriber data the NF claims |
+| 4 | `/allowedNfTypes`, `/allowedNssais`, `/allowedOperationsPerNfType` | Changes who may call the NF |
+| 2 | `/nfServices`, `/amfInfo/taiList`, `/smfInfo/sNssaiSmfInfoList`, `/sNssais` | Changes the services, areas or slices offered |
+| 1 | `/priority`, `/heartBeatTimer`, `/supportedFeatures`, and any path not listed | Minor configuration |
+| 0.5 | `/capacity` | Routine tuning |
+| 0.1 | `/load` | Routine, changes constantly |
+
+Examples: `/load;/capacity` = 0.1 + 0.5 = **0.6**; `/fqdn;/ipv4Addresses` = 5 + 5 = **10**; `/allowedNfTypes;/udmInfo/supiRanges` = 4 + 4 = **8**.
+
+> **The weights are a project-specific heuristic, not a standard.** 3GPP TS 29.510 defines the NF profile attributes and how they are updated, but no risk rating for changing them. The ordering follows the impact of each change for an attacker: redirecting traffic, then changing trust (allow-lists, subscriber ranges), then changing what is offered, then routine tuning. The exact values and the material threshold below are modelling choices. They can be tuned, learned from labels, or derived from how rarely each path changes in normal operation.
+
+In a real network, `changed_paths` comes from the JSON Patch paths of an `NFUpdate`, or from comparing two consecutive snapshots of the same profile. The models see `log1p(diff_risk_score)` (see `risk_matrix()` below).
+
+### Material changes
+
+A **material change** is an NRF profile change significant enough that, if it is legitimate, **it should have been planned**: it should have an orchestrator event and, ideally, fall inside a maintenance window. "Material" says nothing about whether the change is legitimate or malicious; it only decides which changes are checked for planning.
+
+In the code (`MATERIAL_SCORE = 3` in `NRF_features.py`), an event is material if it is:
+- a **registration** (`REGISTER`), whatever it changes, because a new or re-registered profile is always significant; or
+- an **update** (`UPDATE`) with `diff_risk_score` ≥ 3, i.e. one that touches at least an address, a subscriber range or an allow-list, or several lower-weight fields that add up to 3.
+
+For material events, `orch_event_matched` and `in_change_window` check the planning and can drop to 0. For non-material events both are set to 1: routine changes need no change record.
+
+| | Legitimate | Malicious |
+|---|---|---|
+| **Material** | Initial registration, autoscale, NEF go-live, rolling upgrade, DR failover and failback, NRF restart, remediation | Rogue impostor, duplicate ID, hijack, privilege widening |
+| **Not material** | Routine `/load` and `/capacity` updates, pod reschedule (`/load`), certificate rotation (no changed path), slice or TAI launch (score 2) | none in the simulation |
+
+The planning check is what separates the two columns: material and planned (orchestrated, in a window) looks legitimate, material and unplanned is suspicious. Every simulated attack that changes the NRF is material, so none escapes the check. Some legitimate changes fail it too: NRF restarts are never orchestrated and DR failovers usually happen outside maintenance windows, which is why they are benign look-alikes. Lateral edges change nothing in the NRF, so the notion does not apply to them.
+
+### The feature table
 
 The **Range** column gives the possible values, the value that means "nothing suspicious" (✓), and the values seen in the default dataset (`--seed 7`) with the number of rows that differ from the neutral value.
 
@@ -620,7 +661,7 @@ The **Range** column gives the possible values, the value that means "nothing su
 | 4 | `second_source_for_id` | At each NRF event: 1 if the certificate fingerprint (`cert_fp`) **or** the source IP (`src_ip`) differs from those of the previous event of the same instance ID; the first event of an ID is never flagged. Max over the hour's events, then held for 6 hours (`SECOND_SOURCE_HOLD_H`: the event hour and the 5 following hours). Raised by duplicate IDs and hijacks, but also by certificate rotations, pod reschedules and DR failovers. | {0, 1}; ✓ = 0<br>Default dataset: 942 rows at 1 | E1/E2 + E8 |
 | 5 | `orch_event_matched` | For each **material** event: 1 if `change_feed.csv` has an `orchestrator_event` for the same instance whose `ts_start` is within ±10 minutes of the event, else 0. Non-material events count as 1. Min over the hour's events, so a single unmatched material change gives 0. Neutral 1. | {0, 1}; ✓ = 1<br>Default dataset: 207 rows at 0 | E1/E2 + orchestrator |
 | 5 | `in_change_window` | For each **material** event: 1 if its time falls inside a `maintenance_window` of the change feed (Tuesday and Thursday 01:00–05:00, bounds included), else 0. Non-material events count as 1. Min over the hour's events. Neutral 1. | {0, 1}; ✓ = 1<br>Default dataset: 263 rows at 0 | E1/E2 + calendar |
-| 6 | `diff_risk_score` | For each event: sum of the risk weights (`FIELD_RISK`) of the paths in `changed_paths`. Weights: `*new*` (registration) 6; `/fqdn`, `/ipv4Addresses`, `/nfServiceEndpoints` 5; subscriber ranges (`…/supiRanges`, `/pcfInfo/supiRangeList`) and allow-lists (`/allowedNfTypes`, `/allowedNssais`, `/allowedOperationsPerNfType`) 4; `/nfServices`, `/amfInfo/taiList`, `/smfInfo/sNssaiSmfInfoList`, `/sNssais` 2; `/priority`, `/heartBeatTimer`, `/supportedFeatures` and any unlisted path 1; `/capacity` 0.5; `/load` 0.1; no changed path 0. Max over the hour's events. A score of 3 or more makes an update material. | ≥ 0, no upper bound (sum of weights); ✓ = 0<br>Default dataset: {0, 0.1, 0.6, 1, 2, 4, 5, 6, 8, 10}; 1,483 rows above 0, mostly routine `/load` updates | E2 / E1 |
+| 6 | `diff_risk_score` | For each event: sum of the risk weights (`FIELD_RISK`) of the paths in `changed_paths`; max over the hour's events. Weights and examples in [How `diff_risk_score` is calculated](#how-diff_risk_score-is-calculated). A score of 3 or more makes an update [material](#material-changes). | ≥ 0, no upper bound (sum of weights); ✓ = 0<br>Default dataset: {0, 0.1, 0.6, 1, 2, 4, 5, 6, 8, 10}; 1,483 rows above 0, mostly routine `/load` updates | E2 / E1 |
 | 7 | `allowlist_widened` | Sum over the hour's events of `n_allowlist_added`: the number of entries added to the profile's authorisation lists (`allowedNfTypes`, `allowedNfDomains`, `allowedNssais`, `allowedOperationsPerNfType`). Each entry counts 1. | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–4; 29 rows above 0 | E1/E2 |
 | 8 | `ranges_added` | Sum over the hour's events of `n_ranges_added`: the number of SUPI or GPSI ranges, TAIs, DNNs or S-NSSAIs added to the profile. Raised by privilege widening and rogue impostors, and by slice launches (benign). | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–3; 36 rows above 0 | E1/E2 |
 | 9 | `token_sub_matches_cert` | 1 if none of the instance's access-token requests in the hour claimed an identity different from its TLS certificate (sum of `n_sub_mismatch` = 0), else 0. Neutral 1 for instances that request no tokens (pure producers such as UDR, NSSF, UPF). The normal background has a mismatch in about 0.3 % of consumer hours. | {0, 1}; ✓ = 1<br>Default dataset: 236 rows at 0 | E7 + E8 |
