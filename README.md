@@ -485,7 +485,33 @@ With the current features, this has **no effect on the models**. A rotation chan
 | `subtype` | Anomaly type or benign change, e.g. `hijack`, `benign_nrf_resync` | Set by the scenario. Most benign marks cover the event hour; NEF go-live and feature trials 6 hours; inventory lag 24 hours |
 | `episode_id` | Episode of an anomaly | `EP000`… for anomalies; empty for benign changes |
 
-Plain normal hours are not written: any instance-hour missing from this file is normal.
+**Three kinds of instance-hours.** `labels.csv` contains rows with `label = 1` and rows with `label = 0`, but the `label = 0` rows are not plain normal hours: every one of them is a **benign-change hour**, and its `subtype` always starts with `benign_`. Plain normal hours are not written at all.
+
+| Kind | Rows in `labels.csv` | `label` | `subtype` | Count (default dataset) |
+|---|---|---|---|---|
+| Anomaly | yes | 1 | the attack type, e.g. `hijack` | 453 |
+| Benign change | yes | **0** | `benign_…`, e.g. `benign_nrf_resync` | **391** |
+| Plain normal | **no** | 0 (filled in by `NRF_features.py`) | `normal` (filled in) | 37,901 |
+
+The 391 benign-change rows break down as:
+
+| Subtype | Rows |
+|---|---|
+| `benign_nrf_resync` | 112 |
+| `benign_remediation` | 55 |
+| `benign_feature_trial` | 47 |
+| `benign_inventory_lag` | 45 |
+| `benign_rolling_upgrade` | 45 |
+| `benign_pod_reschedule` | 38 |
+| `benign_cert_rotation` | 15 |
+| `benign_nf_introduction` | 12 |
+| `benign_slice_launch` | 9 |
+| `benign_dr_failover` | 9 |
+| `benign_autoscale` | 4 |
+
+Benign-change hours are written although their label is 0 because they are the **hard negatives**: legitimate events designed to look suspicious. Keeping their subtype lets the evaluation measure false alarms per benign change (see the benign false-alarm table in the results).
+
+When `NRF_features.py` joins the labels to the 38,745 instance-hours of `producer_load.csv`, every hour missing from `labels.csv` gets `label = 0` and `subtype = "normal"`.
 
 #### `episodes.csv`
 
