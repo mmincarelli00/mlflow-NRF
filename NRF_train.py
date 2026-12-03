@@ -10,13 +10,13 @@ Model families (one MLflow parent run each, one nested child run per hyper-param
   hybrid_rules_iforest   rules + Isolation Forest rank (hard checks plus ML ranking)
 
 Protocol
-  * time-based split (see features.split_masks): train (incl. clean baseline) -> val -> test
+  * time-based split (see NRF_features.split_masks): train (incl. clean baseline) -> val -> test
   * unsupervised models are fitted on train windows with label == 0 (benign changes included)
   * the best trial per family is picked on validation PR-AUC (ties: episode recall)
   * the alert threshold is the (1 - target_fpr) quantile of validation negatives and is then frozen
-  * test.py scores the frozen models on the untouched test period
+  * NRF_test.py scores the frozen models on the untouched test period
 
-Usage:  python train.py --data-dir data --artifacts-dir artifacts
+Usage:  python NRF_train.py --data-dir data --artifacts-dir artifacts
 View:   mlflow ui --backend-store-uri sqlite:///mlflow.db
 """
 from __future__ import annotations
@@ -334,11 +334,11 @@ def main():
     show = ["family", "val_pr_auc", "val_recall_at_fpr", "val_episode_recall", "val_alerts_per_day", "val_fp_per_day_benign"]
     print("\nBest trial per family (validation):")
     print(sdf[show].sort_values("val_pr_auc", ascending=False).round(3).to_string(index=False))
-    print(f"\nregistry written to {art / 'best_models.json'} -> run `python test.py`")
+    print(f"\nregistry written to {art / 'best_models.json'} -> run `python NRF_test.py`")
 
 
 if __name__ == "__main__":
-    # re-import under the module name so pickled model classes resolve as `train.<Class>` in test.py
+    # re-import under the module name so pickled model classes resolve as `NRF_train.<Class>` in NRF_test.py
     from NRF_train import main as _main
 
     _main()

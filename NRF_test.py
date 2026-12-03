@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score the frozen best model of every family on the untouched test period and compare them.
 
-Reads artifacts/best_models.json written by train.py (best hyper-parameters, validation-frozen alert
+Reads artifacts/best_models.json written by NRF_train.py (best hyper-parameters, validation-frozen alert
 threshold, model file), rebuilds the features from the raw tables, scores the test split and logs one
 MLflow parent run ("test_comparison") with one nested run per family. It also writes:
 
@@ -11,7 +11,7 @@ MLflow parent run ("test_comparison") with one nested run per family. It also wr
   results/test_benign_fp.csv        share of windows alerted per benign-change subtype (hard negatives)
   results/pr_curves.png, subtype_recall.png, benign_fp.png
 
-Usage:  python test.py --data-dir data --artifacts-dir artifacts --out-dir results
+Usage:  python NRF_test.py --data-dir data --artifacts-dir artifacts --out-dir results
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from sklearn.metrics import precision_recall_curve  # noqa: E402
 
-from NRF_train import _finite, benign_breakdown, evaluate, prepare  # noqa: E402  (importing train also resolves pickled classes)
+from NRF_train import _finite, benign_breakdown, evaluate, prepare  # noqa: E402  (importing NRF_train also resolves pickled classes)
 
 HEADLINE = ["pr_auc", "roc_auc", "recall_at_fpr", "precision", "f1", "fpr", "alerts_per_day", "fp_per_day_benign",
             "benign_fpr", "episode_recall", "mttd_h"]
@@ -52,7 +52,7 @@ def heatmap(ax, mat: pd.DataFrame, title: str, fmt="{:.2f}"):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data-dir", default=None, help="defaults to the directory recorded by train.py")
+    ap.add_argument("--data-dir", default=None, help="defaults to the directory recorded by NRF_train.py")
     ap.add_argument("--artifacts-dir", default="artifacts")
     ap.add_argument("--out-dir", default="results")
     ap.add_argument("--tracking-uri", default=None)
@@ -65,7 +65,7 @@ def main():
     feats, X, masks, meta, digest = prepare(a.data_dir or reg["data_dir"])
     if digest != reg["data_digest"]:
         warnings.warn(f"data digest {digest} differs from the one used for training ({reg['data_digest']}): "
-                      "regenerate the data and re-run train.py before trusting these numbers")
+                      "regenerate the data and re-run NRF_train.py before trusting these numbers")
     te = masks["test"]
     df_te, X_te = feats[te].reset_index(drop=True), X[te]
     print(f"test period: {df_te.window_start.min()} -> {df_te.window_start.max()} | rows {len(df_te)} | "

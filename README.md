@@ -188,7 +188,7 @@ Consumers trust what the NRF returns: discovery decides **where traffic goes**, 
 
 ## 2. Overview and scope
 
-**The goal of this project is the analsis and prediction of anomaly detection on 5G SA core signalling related to rogue or changed NF registrations in the NRF and new NF-to-NF call edges on the SBI, with six ML model families tracked in MLflow.**
+**The goal of this project is the analysis and prediction of anomaly detection on 5G SA core signalling related to rogue or changed NF registrations in the NRF and new NF-to-NF call edges on the SBI, with six ML model families tracked in MLflow.**
 
 This repository is an end-to-end experiment for a communications service provider (CSP):
 
@@ -231,7 +231,7 @@ Many legitimate operations look like attacks: autoscaling, rolling upgrades, dis
 
 ### NFs, services and reference points used in the experiment
 
-Each arrow is a call edge of the normal baseline (consumer → producer), labelled with the 3GPP reference point and the producer service. All NFs also register with the NRF and request tokens from it.
+Each arrow is a call edge of the normal baseline (consumer → producer), labelled with the 3GPP reference point and the producer service. All NFs register with the NRF; the consumer types (AMF, SMF, AUSF, UDM, PCF, NEF) also request access tokens from it.
 
 ```mermaid
 flowchart LR
@@ -262,10 +262,10 @@ flowchart LR
     NEF -->|N52 Nudm_EventExposure| UDM
     NEF -->|N30 Npcf_PolicyAuthorization| PCF
     SMF -.->|N4 PFCP, not SBI| UPF
-    NFS -.->|E1 E2 register and update, E6 discover, E7 token| NRF
+    NFS -.->|E1 E2 register and update, E7 token| NRF
 ```
 
-These 12 services and 15 call edges (drawn as 13 arrows, because the AMF→UDM and SMF→UDM arrows each carry two services) are the `EDGES` dictionary in `NRF_synthetic_data.py`. They define the normal traffic, the policy matrix (which consumer types may call each service) and the NEF edges approved when the NEF goes live. The UPF uses PFCP on N4, not the SBI, and has no normal SBI consumer edges. It only appears as a consumer in lateral-movement attacks.
+These 12 services and 15 call edges (drawn as 13 arrows, because the AMF→UDM and SMF→UDM arrows each carry two services) are the `EDGES` dictionary in `NRF_synthetic_data.py`. They define the normal traffic, the policy matrix (which consumer types may call each service) and the NEF edges approved when the NEF goes live. The UPF uses PFCP on N4, not the SBI, and has no normal SBI consumer edges. It only appears as a consumer in attacks: lateral edges and privilege widening.
 
 ### Where the events are observed
 
@@ -373,7 +373,7 @@ The field descriptions in this section refer to these elements by their exact na
 | `nf_type` | NF type | The type given to each instance in the *Instance catalogue*: 33 base instances from `NF_COUNTS`, 5 autoscale from `AUTOSCALE_EXTRA`, 2 NEF, 5 reserved |
 | `fqdn` | Approved FQDN | `<id>.5gc.mnc001.mcc001.3gppnetwork.org` |
 | `approved_ips` | Approved primary and disaster-recovery (DR) addresses, separated by `\|` | Primary `10.{10+t}.0.{k}`, DR `10.{110+t}.0.{k}`, where `t` is the position of the NF type in `TYPE_IDX` and `k` the instance number |
-| `live_from` | When the instance is deployed; empty if it is not deployed | *Simulation clock* time `T(live_h)`: hour 0 for base instances; a random moment in the *Maintenance windows* at least one day after the baseline for autoscale; a *Maintenance windows* slot around baseline + 5 days for the NEF; **empty** for the 5 reserved IDs, which are never deployed. Internally the generator still gives them a deployment hour 5 years after the start, so they never get traffic, but the CSV leaves the field empty, as a real inventory would for an instance not yet deployed |
+| `live_from` | When the instance is deployed; empty if it is not deployed | *Simulation clock* time `T(live_h)`: hour 0 for base instances; a random moment in the *Maintenance windows* at least one day after the baseline for autoscale; for the two NEF instances, one random *Maintenance windows* slot from baseline + 5 days up to 2 days before the end (20 January with the default seed); **empty** for the 5 reserved IDs, which are never deployed. Internally the generator still gives them a deployment hour 5 years after the start, so they never get traffic, but the CSV leaves the field empty, as a real inventory would for an instance not yet deployed |
 | `known_from` | When the resource inventory knows about the instance | The *Simulation clock* start, except `amf-07` and `amf-08`, which get `live_from` + 24 h (inventory lag) |
 
 #### `policy_matrix.csv`
@@ -416,12 +416,12 @@ With the current features, this has **no effect on the models**. A rotation chan
 | `nf_instance_id` | `nfInstanceId` in the request URL | The instance's ID; rogue impostors use a new `<type>-<4 hex digits>` ID or a reserved ID |
 | `event_type` | `REGISTER` (E1) or `UPDATE` (E2) | Set by each scenario |
 | `nf_type` | Type in the registered profile | The instance's type |
-| `src_ip` | Source IP of the connection (E8) | Legitimate events: the registered IP (the DR IP during a failover); pod reschedules: a new pod address `10.{10+t}.1.x`; attacks: a foreign address `10.200–249.x.x`, or the DR IP for stealth hijacks |
-| `cert_san` | Name in the client certificate (E8) | SAN stands for Subject Alternative Name, a standard X.509 certificate field indicating that the certificate is valid for the listed DNS names, IP addresses or URIs. Legitimate events: the instance's FQDN; attacks: the registered FQDN or a wrong name (`localhost`, `nrf.internal`, `pod-7f3a`) |
+| `src_ip` | Source IP of the connection (E8) | Legitimate events: the registered IP (the DR IP during a failover); pod reschedules: a new pod address `10.{10+t}.1.x`; attacks: a foreign address `10.200–249.x.x`, except stealth hijacks (the DR IP) and reserved-ID impostors (the reserved ID's approved IP) |
+| `cert_san` | Name in the client certificate (E8) | SAN stands for Subject Alternative Name, a standard X.509 certificate field indicating that the certificate is valid for the listed DNS names, IP addresses or URIs. Legitimate events: the instance's FQDN; attacks: the registered FQDN or a wrong name (`localhost`, `nrf.internal`, `pod-7f3a`). Hijacks keep the real FQDN in the certificate, so when they change the FQDN the certificate never matches the new profile |
 | `cert_fp` | Certificate fingerprint (E8) | *Fingerprints*: legitimate events use `fp_at()`, the original `_hex(id)` replaced after each scheduled rotation; attacks use a new hash (`_hex(id + "dup")`, `_hex(id + "hj")`, `_hex(id + "x" + episode)`) or the stolen real fingerprint (stealth hijacks, 70 % of other hijacks) |
 | `profile_fqdn`, `profile_ip` | Address registered in the profile | Legitimate events: the instance's own; attacks: `<id>.lab.example.net`, look-alike FQDNs (`5gc-b`, `5gc-x`), foreign IPs, or the reserved ID's approved address |
 | `priority`, `capacity` | Selection attributes (TS 29.510), both integers 0–65535 and relative to other instances of the same NF type: `priority` sets the preference order (**lower value = preferred**); `capacity` is a weight, so among instances with the same priority, traffic is shared in proportion to capacity. There are no standard values: only the ratios between peers matter | 10 and 100 for every event, except rogue impostors and duplicate IDs: 1 and 65000 (best priority, capacity near the maximum), to win discovery |
-| `changed_paths` | Changed profile fields, JSON-Patch style, separated by `;` | `*new*` first registration; `/load` or `/load;/capacity` routine update (about 0.8 per instance per day); `/supportedFeatures` or empty rolling upgrade; `/amfInfo/taiList` (AMF), `/smfInfo/sNssaiSmfInfoList` (SMF) or `/sNssais` (UDM, PCF) slice launch; `/ipv4Addresses` DR failover and stealth hijack; `/fqdn;/ipv4Addresses` hijack with a changed FQDN; `/ipv4Addresses;/nfServiceEndpoints` duplicate ID; `/allowedNfTypes` privilege widening, plus the producer's own subscriber-range list when ranges are added (`;/udmInfo/supiRanges`, `;/udrInfo/supiRanges`, `;/ausfInfo/supiRanges` or `;/pcfInfo/supiRangeList`); empty for NRF restarts and certificate rotations |
+| `changed_paths` | Changed profile fields, JSON-Patch style, separated by `;` | `*new*` first registration; `/load` or `/load;/capacity` routine update (about 0.8 per instance per day); `/load` pod reschedule; `/supportedFeatures` or empty rolling upgrade; `/amfInfo/taiList` (AMF), `/smfInfo/sNssaiSmfInfoList` (SMF) or `/sNssais` (UDM, PCF) slice launch; `/ipv4Addresses` DR failover and stealth hijack; `/fqdn;/ipv4Addresses` hijack with a changed FQDN; `/ipv4Addresses;/nfServiceEndpoints` duplicate ID; `/allowedNfTypes` privilege widening, plus the producer's own subscriber-range list when ranges are added (`;/udmInfo/supiRanges`, `;/udrInfo/supiRanges`, `;/ausfInfo/supiRanges` or `;/pcfInfo/supiRangeList`); remediations repeat the path of the attack they undo (`/ipv4Addresses;/nfServiceEndpoints` after a duplicate ID, `/ipv4Addresses` after a hijack, the same path after a privilege widening); empty for NRF restarts and certificate rotations |
 | `n_ranges_added` | Answers: *"Which subscribers, areas or slices does this NF claim to handle?"* Number of entries the event added to the profile: subscriber (SUPI) ranges, which are real ranges, or TAIs and slices (S-NSSAIs), which are single values. A count defined for this project, not a 3GPP standard; the kind of entry is shown by the event's `changed_paths` | A random value set by each scenario (in a real network: the number of new entries between the old and the new profile):<br>• **Slice and TAI additions** (benign): always 1, 2 or 3 entries: TAIs on an AMF, slices on an SMF, UDM or PCF<br>• **Rogue impostor**: 1, 2 or 3 claimed ranges in 60 % of registrations, otherwise 0<br>• **Privilege widening**: 1, 2 or 3 SUPI ranges in 50 % of updates, otherwise 0<br>• **All other events**: 0<br>1, 2 and 3 are equally likely. `NRF_features.py` sums the value per instance-hour into `ranges_added` |
 | `n_allowlist_added` | Answers: *"Which NF types, domains, slices or operations may call this NF?"* Number of entries the event added to the profile's authorisation lists (`allowedNfTypes`, `allowedNfDomains`, `allowedNssais`, `allowedOperationsPerNfType`), which the NRF checks before issuing access tokens. A count defined for this project, not a 3GPP standard; each entry counts 1, whatever it allows | A random value set by each scenario (in a real network: the number of new entries between the old and the new profile):<br>• **Privilege widening**: always 1, 2, 3 or 4 entries (`/allowedNfTypes`)<br>• **Rogue impostor**: 1 or 2 entries in 30 % of registrations, otherwise 0<br>• **Slice and TAI additions** (benign): 0 or 1 entry, e.g. allowing a new slice<br>• **All other events**: 0<br>Within each scenario all values are equally likely. `NRF_features.py` sums the value per instance-hour into `allowlist_widened` |
 
@@ -459,7 +459,7 @@ With the current features, this has **no effect on the models**. A rotation chan
 | `nf_instance_id` | Consumer instance | The calling instance |
 | `consumer_type` | Consumer NF type | The caller's type; with `service` and `operation` it forms the call edge |
 | `service`, `operation` | Called service and operation template | Normal calls: each edge of `EDGES` for the caller's type; attacks and feature trials: a service the type is not allowed to call, chosen by `violating_edge()`, with its operation from `SERVICE_OP` |
-| `token_scope_service` | Service the presented token was issued for | Equal to `service`, except misused tokens: the caller's own first service in `EDGES` in 60 % of forbidden-call streams and 50 % of privilege-widening streams |
+| `token_scope_service` | Service the presented token was issued for | Equal to `service`, except misused tokens: the caller's own first service in `EDGES` (`Nudm_SDM` for UPF, UDR and NSSF, which have no normal edges), in 60 % of forbidden-call streams and 50 % of privilege-widening streams, unless that is the called service itself |
 | `n_calls` | Calls in the hour | Normal: Poisson(edge rate × *Day/night curve* × *Random noise* × *Ramp-up*), rates from 60 to 800 per hour; feature trials Poisson(30–150); impostors copy their type's edges at Poisson(30); forbidden calls: 3–12 (low-and-slow), 30–400 (enforcement gap), 20–150 (probing), 30–300 (privilege widening), and 15–60 when impostors, duplicate IDs or hijacks also make forbidden calls |
 | `n_401`, `n_403`, `n_5xx` | Unauthorised, forbidden and server-error responses | *Random noise* binomial draws made one after another, each from the calls not yet assigned, so the four status counts always add up to `n_calls`. Expected shares: normal 0.05 % / 0 % / 0.2 %; enforcement gap 1 % / 3 % / 0.2 %; probing 5 % / 90 % / 0.2 %; privilege widening 1 % / 2 % / 0.2 % |
 | `n_2xx` | Successful responses | `n_calls − n_401 − n_403 − n_5xx` |
@@ -546,7 +546,7 @@ end = lab[lab.label == 1].groupby("episode_id").window_start.max() + pd.Timedelt
 
 | Field | Meaning | How it is generated |
 |---|---|---|
-| `episode_id` | Episode identifier | `EP000` to `EP109`, numbered in the order of their drawn start times |
+| `episode_id` | Episode identifier | `EP000` to `EP109`, numbered in the order of their drawn start times. 25 % of episodes are then moved into a nearby maintenance window, so the numbering is not strictly chronological (for example `EP014` starts after `EP017`) |
 | `subtype` | Anomaly type | Drawn by `inject()` with probabilities 0.25 rogue impostor, 0.15 duplicate ID, 0.20 hijack, 0.15 privilege widening, 0.25 lateral edge (`SUBTYPE_P`) |
 | `start_window` | Hour the episode starts | Uniform between the baseline end + 6 h and 14 h before the end; 25 % of impostor, duplicate-ID and privilege-widening episodes are moved into nearby *Maintenance windows*. Each episode lasts 2–6 hours. |
 | `end_window` | End of the episode: the end of its last anomalous hour (exclusive) | Derived from `labels.csv`: the latest anomalous hour labelled with this `episode_id`, over all its instances, plus 1 hour. Usually `start_window` + 2–6 hours. Shorter if the episode is cut by the end of the data. For privilege widening, the producer is labelled for 1 hour only, so `end_window` follows the consumer |
@@ -639,7 +639,7 @@ Before modelling, `risk_matrix()` turns the 16 columns into inputs where **highe
 
 ### Five anomaly types (110 episodes, 2–6 hours each)
 
-`inject()` creates 110 attack episodes after the clean baseline. Each episode draws its type at random (`SUBTYPE_P`), starts at a random hour, lasts 2–6 hours, and is built by its own `_inj_*()` function. Attacks are never orchestrated; 25 % of rogue-impostor, duplicate-ID and privilege-widening episodes are deliberately placed inside a maintenance window to look planned. Episodes on real instances end with an orchestrated **remediation** that restores the profile.
+`inject()` creates 110 attack episodes after the clean baseline. Each episode draws its type at random (`SUBTYPE_P`), starts at a random hour, lasts 2–6 hours, and is built by its own `_inj_*()` function. Attacks are never orchestrated; 25 % of rogue-impostor, duplicate-ID and privilege-widening episodes are deliberately placed inside a maintenance window to look planned. Duplicate-ID, hijack and privilege-widening episodes end with an orchestrated **remediation** that restores the profile (skipped if the episode reaches the last hour of the data); lateral edges change no profile, and rogue impostors simply disappear.
 
 | Type | Episodes | What is attacked | NRF event | Identity looks clean? | Main traces |
 |---|---|---|---|---|---|
@@ -659,7 +659,7 @@ The details below describe each type and its variants. The examples are real epi
 - One `REGISTER` with `changed_paths` = `*new*`, no orchestrator event.
 - In 60 % of cases it claims 1–3 ranges, and in 30 % it adds 1–2 allow-list entries.
 - In 45 % of episodes its token requests carry an identity that differs from its certificate.
-- It copies the normal call edges of its type at low volume, and sometimes makes forbidden calls.
+- If its type has normal consumer edges (SMF, UDM, AUSF, PCF, or AMF for the reserved variant), it copies them at low volume (about 30 calls per hour per edge); a UDR impostor has none. It sometimes also makes forbidden calls.
 - It exists only for its episode (2–6 hours) and then disappears; there is no remediation.
 
 **Variants.**
@@ -727,7 +727,7 @@ In both, the certificate name matches the registered FQDN in half the cases; oth
 
 | Variant | Episodes | Description | How it is spotted |
 |---|---|---|---|
-| Foreign IP | 11 | Moves the profile to a foreign IP. In 6 of them the FQDN also changes to a look-alike (`<id>.5gc-x…`); the certificate name is wrong in 30 % and the fingerprint new in 30 % of cases | Unknown address, second source, no orchestration, sometimes a certificate mismatch |
+| Foreign IP | 11 | Moves the profile to a foreign IP. In 6 of them the FQDN also changes to a look-alike (`<id>.5gc-x…`); the certificate name is `localhost` in 30 % of cases and the fingerprint new in 30 %. The certificate otherwise keeps the real FQDN, so when the FQDN changes it never matches the new profile | Unknown address, second source, no orchestration, sometimes a certificate mismatch |
 | Stealth (DR IP) | 8 | Moves the profile to the instance's **approved DR IP**, keeping the real FQDN and the stolen real certificate | Hard: address and certificate checks pass; only the second source, the missing orchestration and the time outside maintenance windows remain. Its benign twin is a real DR failover, which is orchestrated |
 
 **Examples.**
@@ -744,7 +744,7 @@ In both, the certificate name matches the registered FQDN in half the cases; oth
 
 **How it is simulated.**
 - The producer (a UDM, UDR, AUSF or PCF) sends an `UPDATE` from its **own legitimate identity**, adding 1–4 entries to `allowedNfTypes`; in 8 of the 16 episodes it also adds 1–3 SUPI ranges to its own range list (`/udmInfo/supiRanges`, `/udrInfo/supiRanges`, `/ausfInfo/supiRanges` or `/pcfInfo/supiRangeList`). No orchestrator event.
-- A consumer instance of a previously forbidden type then calls one of the producer's services for the rest of the episode, 30–300 calls per hour, almost all answered 2xx (2 % refused); in 50 % of episodes it uses a token issued for another service.
+- A consumer instance of a previously forbidden type then calls one of the producer's services for the rest of the episode, 30–300 calls per hour, almost all answered 2xx (about 3 % refused: 1 % with 401, 2 % with 403); in 50 % of episodes it uses a token issued for another service.
 - Both instances are labelled with the same episode: the producer's update hour and the consumer's call hours.
 - An orchestrated remediation reverts the allow-list.
 
@@ -763,7 +763,7 @@ It is spotted by `allowlist_widened`, `ranges_added` and the missing orchestrati
 
 **How it is simulated.**
 - An existing AMF, SMF, PCF, UDM, AUSF or UPF calls a service its type is not allowed to call (chosen by `violating_edge()`), for 2–6 hours. No NRF event.
-- In 60 % of episodes it presents a token issued for another service (its own usual service); in 30 % its token requests also carry a mismatched identity.
+- In 60 % of episodes it presents a token issued for another service (its type's first normal service, or `Nudm_SDM` for a UPF); in 30 % its token requests also carry a mismatched identity.
 
 **Variants.**
 
@@ -809,9 +809,9 @@ Each benign change is labelled in `labels.csv` with `label = 0` and the subtype 
 |---|---|---|
 | `NRF_requirements.txt` | Python packages to install | numpy, pandas, scikit-learn, scipy, matplotlib, joblib, mlflow, tabulate (optional) |
 | `NRF_synthetic_data.py` | Generates the 10 raw tables and `meta.json` | `EDGES` (normal call graph), `Simulator` class: instance catalogue, normal traffic, benign events, anomaly injection, CSV output. Options: `--out`, `--days`, `--baseline-days`, `--episodes`, `--seed`. |
-| `NRF_features.py` | Builds the feature table from the raw tables | `load_raw()`, `build_features()` (16 feature columns + labels per instance-hour), `risk_matrix()` (model inputs), `split_masks()` (time-based train / validation / test) |
-| `NRF_train.py` | Trains the six model families and logs everything to MLflow | Model classes, hyper-parameter grids, threshold selection, metrics (`evaluate()`), MLflow runs, MLflow model registration (`ScoreModel`), `artifacts/` outputs |
-| `NRF_test.py` | Scores the frozen best models on the untouched test period | Loads `artifacts/best_models.json` and the models, computes test metrics, writes the comparison report and charts, logs a `test_comparison` run to MLflow |
+| `NRF_features.py` | Builds the feature table from the raw tables | `load_raw()`, `build_features()` (16 feature columns + labels per instance-hour), `risk_matrix()` (model inputs), `split_masks()` (time-based train / validation / test). Run on its own, it prints feature averages per subtype. Options: `--data-dir`, `--out` (optional CSV of the feature table). |
+| `NRF_train.py` | Trains the six model families and logs everything to MLflow | Model classes, hyper-parameter grids, threshold selection, metrics (`evaluate()`), MLflow runs, MLflow model registration (`ScoreModel`), `artifacts/` outputs. Options: `--data-dir`, `--artifacts-dir`, `--tracking-uri`, `--experiment`, `--target-fpr`, `--families`. |
+| `NRF_test.py` | Scores the frozen best models on the untouched test period | Loads `artifacts/best_models.json` and the models, computes test metrics, writes the comparison report and charts, logs a `test_comparison` run to MLflow. Options: `--data-dir`, `--artifacts-dir`, `--out-dir`, `--tracking-uri`, `--experiment`. |
 
 ### Outputs
 
@@ -854,7 +854,7 @@ The same address serves the MLflow interface. Alternatively, log directly to a l
 python NRF_synthetic_data.py --out data      # 1. raw tables (seed 7, 45 days, 110 episodes)
 python NRF_train.py                          # 2. 6 families, 31 trials, MLflow runs, artifacts/
 python NRF_test.py                           # 3. test scores, results/, MLflow test runs
-python NRF_features.py --data-dir data       # optional: feature averages per subtype
+python NRF_features.py --data-dir data --out features.csv   # optional: feature averages per subtype + feature table
 ```
 
 Then open `http://127.0.0.1:5000` and select the experiment `nrf/rogue_registration_and_call_edges`. Expand a family run to see its trials, filter with `tags.run_level = 'family'`, and use **Compare** to view runs side by side. The registered models appear on the **Models** page.
@@ -866,7 +866,11 @@ Useful options:
 | `NRF_synthetic_data.py` | `--days`, `--baseline-days`, `--episodes`, `--seed` | 45, 10, 110, 7 | Size and randomness of the dataset |
 | `NRF_train.py` | `--families` | all six | Train only some families |
 | `NRF_train.py` | `--target-fpr` | 0.005 | False-positive rate used to freeze the alert threshold |
-| `NRF_train.py`, `NRF_test.py` | `--tracking-uri`, `--experiment` | server, `nrf/rogue_registration_and_call_edges` | Where and under which name to log |
+| `NRF_train.py` | `--data-dir`, `--artifacts-dir` | `data`, `artifacts` | Where to read the raw tables and write the models |
+| `NRF_train.py` | `--tracking-uri`, `--experiment` | `http://127.0.0.1:5000`, `nrf/rogue_registration_and_call_edges` | Where and under which name to log |
+| `NRF_test.py` | `--data-dir`, `--artifacts-dir`, `--out-dir` | the data folder recorded by training, `artifacts`, `results` | Where to read the data and models and write the report |
+| `NRF_test.py` | `--tracking-uri`, `--experiment` | `MLFLOW_TRACKING_URI` if set, otherwise the values recorded by training in `best_models.json` | Where and under which name to log |
+| `NRF_features.py` | `--data-dir`, `--out` | `data`, none | Raw tables to read; optional CSV path for the feature table |
 
 Run the three steps in order from the project folder: the scripts use relative paths (`data/`, `artifacts/`, `results/`). If you regenerate the data, retrain before testing; `NRF_test.py` warns when the data fingerprint differs from the one used for training.
 
@@ -887,6 +891,8 @@ Every family implements `fit(X)` and `score(X)` on the 16-column risk matrix; a 
 | `rules_only` | Fixed weighted sum of identity and policy checks (`strict` or `balanced` weights) | nothing | profile {strict, balanced} (2) | **Must-beat** expert reference |
 | `hybrid_rules_iforest` | Strict rules + `alpha` × Isolation Forest percentile rank | normal rows (IF part) | `alpha` {2, 5}, 300 trees (2) | Rules for hard checks, ML for ranking |
 
+**Normal rows** means training rows with `label = 0`: plain normal hours *and* benign-change hours, since the unsupervised families are not told which is which.
+
 The mix covers statistics, unsupervised trees, density, supervised learning, expert rules and a hybrid. The data is mostly rare 0/1 flags with about 1 % anomalous rows, which favours rules and trees over distance-based methods. Each family is wrapped as an MLflow `pyfunc` model (`ScoreModel`) and registered as `nrf-<family>`.
 
 ### Time interval split
@@ -901,7 +907,7 @@ The mix covers statistics, unsupervised trees, density, supervised learning, exp
 | Test | 9–18 Feb | 9,455 | 106 | 27 | Final, untouched scoring and comparison |
 
 - **Best trial per family:** highest validation PR-AUC (ties: episode recall).
-- **Alert threshold:** the score exceeded by only 0.5 % of validation's normal rows, then frozen for test.
+- **Alert threshold:** the score exceeded by only 0.5 % (`--target-fpr`) of validation's `label = 0` rows (normal and benign-change hours), then frozen for test. An alert is a score strictly above it.
 
 ### Metrics (identical for all families)
 
@@ -910,7 +916,7 @@ The mix covers statistics, unsupervised trees, density, supervised learning, exp
 | `pr_auc` | Area under the precision–recall curve, threshold-free. Random ≈ share of anomalous rows (~0.01). **Main ranking metric.** |
 | `roc_auc` | Threshold-free; looks high for every family because normal rows dominate |
 | `recall_at_fpr` | Share of anomalous hours alerted at the frozen threshold |
-| `precision`, `fpr`, `f1` | Real alerts / all alerts; alerted normal hours / normal hours; balance of the two |
+| `precision`, `fpr`, `f1` | Real alerts / all alerts; alerted `label = 0` hours / all `label = 0` hours (benign-change hours included); harmonic mean of precision and recall |
 | `alerts_per_day` | Analyst workload |
 | `fp_per_day_benign`, `benign_fpr` | False alarms on benign-change hours, per day and as a share |
 | `episode_recall` | Share of attack episodes with at least one alert |
