@@ -747,18 +747,22 @@ It is spotted by `allowlist_widened`, `ranges_added` and the missing orchestrati
 
 ### Benign changes generated on purpose
 
-| Benign change | Why it looks suspicious |
-|---|---|
-| Autoscale, NEF go-live | New instance registration; the NEF also creates new call edges (approved 6 h later) |
-| Inventory lag (24 h) | Unknown ID and address, although orchestrated |
-| Rolling upgrade | Re-registration with changed features |
-| Slice launch | Ranges and allow-list entries added |
-| DR failover and failback | Address change and a new source for the ID |
-| NRF restart | Every NF re-registers within minutes, without orchestration, with fast traffic |
-| Certificate rotation, pod reschedule | New fingerprint or source IP for the same ID |
-| Feature trial (6 h) | New edge answered 2xx but missing from a stale policy matrix |
-| Late orchestrator events (8 %) | The orchestration match fails although the change was planned |
-| Remediation | Address or allow-list change right after an incident |
+Each benign change is labelled in `labels.csv` with `label = 0` and the subtype below, usually for the hour of the event. The row counts are from the dataset generated with the default settings.
+
+| Benign change | Subtype in `labels.csv` | Rows | Why it looks suspicious |
+|---|---|---|---|
+| Autoscale | `benign_autoscale` | 4 | A new instance registers; it is orchestrated and its traffic ramps up slowly |
+| NEF go-live | `benign_nf_introduction` | 12 | A new NF type registers and creates new call edges, approved by the change ticket only 6 hours later (labelled for those 6 hours) |
+| Inventory lag (24 h) | `benign_inventory_lag` | 45 | Unknown ID and address for a day, although the deployment is orchestrated (labelled for 24 hours) |
+| Rolling upgrade | `benign_rolling_upgrade` | 45 | Re-registration, sometimes with changed supported features |
+| Slice and TAI additions (slice launch) | `benign_slice_launch` | 9 | 1–3 TAIs (AMF) or slices (SMF, UDM, PCF) added to the profile, sometimes one allow-list entry |
+| DR failover and failback | `benign_dr_failover` | 9 | Address change to the DR site and back, and a new source for the ID |
+| NRF restart | `benign_nrf_resync` | 112 | Every NF re-registers within minutes, without orchestration, with very fast traffic |
+| Certificate rotation | `benign_cert_rotation` | 15 | New certificate fingerprint for the same ID; 70 % of rotations have an orchestrator record |
+| Pod reschedule | `benign_pod_reschedule` | 38 | Heartbeat from a new source IP for the same ID, without orchestration |
+| Feature trial (6 h) | `benign_feature_trial` | 47 | New edge answered 2xx but missing from a stale policy matrix (labelled for 6 hours) |
+| Remediation | `benign_remediation` | 55 | Orchestrated restore of an address or allow-list right after a duplicate-ID, hijack or privilege-widening episode |
+| Late orchestrator events (8 %) | none: not labelled | – | Not a separate event: 8 % of orchestrator records of other planned changes are timestamped 12–40 minutes off, so the orchestration match fails although the change was planned |
 
 ---
 
