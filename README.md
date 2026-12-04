@@ -743,7 +743,17 @@ The details below describe each type and its variants. The examples are real epi
 
 #### `rogue_impostor`: a fake NF registers
 
-**What happens.** An attacker registers a new NF of a sensitive type (SMF, UDM, AUSF, UDR or PCF; the reserved variant can also take the reserved AMF ID) with the best selection values (priority 1, capacity 65000), so that discovery steers consumers to it. A fake AUSF can capture authentication data, a fake UDM or UDR subscriber data, a fake SMF sessions.
+It includes two cases:
+
+**Rogue** means an NF that isn't part of the operator's deployment: no orchestration record, not deployed by the operator, outside its control. "Rogue NF" is a common phrase in 5G security writing about the SBA. It describes the threat that the NRF's registration checks and mutual TLS are meant to stop: something unauthorised gets into the core and registers itself.
+
+**Impostor** means it pretends to be a legitimate NF to win discovery. In the generator it:
+
+- registers as a normal NF type (SMF, UDM, AUSF, UDR or PCF),
+- sets priority = 1 and capacity = 65000 so the NRF prefers it,
+- in the stealth and reserved variants, uses an operator-style FQDN (*.5gc.mnc001.mcc001.3gppnetwork.org). In the reserved variant it even squats a reserved inventory ID with its approved address.
+
+So "rogue impostor" means an unauthorised NF that registers a new identity and passes itself off as a legitimate one.
 
 **Common to all variants.**
 - One `REGISTER` with `changed_paths` = `*new*`, no orchestrator event.
