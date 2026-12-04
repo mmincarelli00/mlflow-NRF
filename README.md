@@ -514,7 +514,55 @@ Benign-change hours are written although their label is 0 because they are the *
 
 When `NRF_features.py` joins the labels to the 38,725 instance-hours of `producer_load.csv`, every hour missing from `labels.csv` gets `label = 0` and `subtype = "normal"`.
 
-**Example: one episode in `labels.csv`, and how `end_window` is derived.** Episode `EP045` (default dataset) is a 3-hour privilege widening. The producer `ausf-01` has its allow-list widened at 16:00, and the consumer `upf-06`, which is not allowed to call the AUSF, uses the new access for three hours. Its rows in `labels.csv`:
+**When `label` is set to 1.** Only malicious cases get `label = 1`. Benign changes are always `0`, however suspicious they look: autoscale, NRF restart, DR failover and the other hard negatives above are labelled `0` with a `benign_…` subtype. The labels are set by the generator from the scenario that produced each hour, not by thresholds on the data:
+
+- An instance-hour is `1` when the instance is **actively involved in an attack in that hour**: it makes the malicious change, or it generates the attack's traffic. Each attack (`_inj_*()`) marks its instances for the episode's hours, 2 to 6 hours drawn at random, with the anomaly type as `subtype` and an `episode_id`.
+- If a benign change falls in an hour already labelled `1`, the hour stays `1`: `mark()` never overwrites an anomaly with a benign label.
+- Two episodes never share an instance at the same time, so an anomalous hour belongs to exactly one episode.
+
+A natural reading is "`1` from the attack until it is fixed and removed". That holds only for three of the five types.
+
+**Where it holds: duplicate ID, hijack, privilege widening.** These episodes end with a simulated fix (`_remediate()`): an orchestrated restore of the profile or allow-list, recorded in `change_feed.csv`.
+- The `1` labels run to the end of the episode's last hour.
+- The fix happens 3–24 minutes into the next hour, and that hour is labelled `0` with subtype `benign_remediation` on the instance that was fixed.
+- So the labels follow the attack up to the hour boundary before the fix. The few minutes between that boundary and the fix are still affected, but they fall in an hour labelled benign.
+
+*Example: hijack `EP066` (default dataset).* At 05:55 on 4 February 2026 the profile of `udm-01` is updated with a new address (`/ipv4Addresses`, `10.112.0.1`). The episode lasts 3 hours, and the operator restores the legitimate address at 08:08.
+
+| nf_instance_id | window_start | label | subtype | episode_id |
+|---|---|---|---|---|
+| `udm-01` | 2026-02-04 05:00 | 1 | `hijack` | `EP066` |
+| `udm-01` | 2026-02-04 06:00 | 1 | `hijack` | `EP066` |
+| `udm-01` | 2026-02-04 07:00 | 1 | `hijack` | `EP066` |
+| `udm-01` | 2026-02-04 08:00 | 0 | `benign_remediation` | (empty) |
+
+The hour of the hijack (05:00) is labelled `1` although the change only happens at 05:55: the label covers the whole hour that contains the attack. The hour of the fix (08:00) is `0`, although the wrong address is still in the profile until 08:08. Duplicate-ID episodes look the same, for example `EP038` on `amf-01`: three hours labelled `1`, then a `benign_remediation` hour.
+
+**Where it doesn't hold: rogue impostor and lateral edge.** Nothing is fixed or removed: no deregistration of the impostor is simulated, and no policy block of the lateral call. The `1` labels end when the attack's activity stops, after the 2–6 hours drawn for the episode. There is no remediation hour after them, and no later row for the instance.
+
+*Example: rogue impostor `EP004` (default dataset).* A fake SMF, `smf-eda2`, registers at 01:24 on 15 January 2026 with priority 1 and capacity 65000, to attract traffic. It receives requests for three hours, then goes silent.
+
+| nf_instance_id | window_start | label | subtype | episode_id |
+|---|---|---|---|---|
+| `smf-eda2` | 2026-01-15 01:00 | 1 | `rogue_impostor` | `EP004` |
+| `smf-eda2` | 2026-01-15 02:00 | 1 | `rogue_impostor` | `EP004` |
+| `smf-eda2` | 2026-01-15 03:00 | 1 | `rogue_impostor` | `EP004` |
+
+After 04:00 the impostor has no traffic and no row in `producer_load.csv`, so it is no longer scored. Its profile is never deregistered: `nrf_events.csv` has only its `REGISTER` event.
+
+*Example: lateral edge `EP005` (default dataset).* On 16 January 2026, `pcf-01` calls `Nudm_UEAuthentication`, a UDM service a PCF is not allowed to call (it is not in `policy_matrix.csv` for PCF), with a token issued for its own `Nudr_DR` scope. There is no NRF event at all: the attack is visible only in `sbi_calls.csv`.
+
+| nf_instance_id | window_start | label | subtype | episode_id | Out-of-policy calls in `sbi_calls.csv` |
+|---|---|---|---|---|---|
+| `pcf-01` | 2026-01-16 00:00 | 1 | `lateral_edge` | `EP005` | 142 (138 answered 2xx) |
+| `pcf-01` | 2026-01-16 01:00 | 1 | `lateral_edge` | `EP005` | 134 (129 answered 2xx) |
+| `pcf-01` | 2026-01-16 02:00 | 1 | `lateral_edge` | `EP005` | 138 (133 answered 2xx) |
+
+From 03:00 the calls stop and `pcf-01` is back to normal hours, with no row in `labels.csv`. Nothing blocks the edge: the same calls could start again.
+
+**A special case in privilege widening.** The producer's allow-list stays widened until the fix at the end of the episode, but the producer is labelled `1` only for the hour of the update. Its later hours count as normal, although the widened allow-list is still in its profile. The consumer that uses the new access is labelled `1` for the whole episode. The next example shows it.
+
+**Example: privilege widening, one episode in `labels.csv`, and how `end_window` is derived.** Episode `EP045` (default dataset) is a 3-hour privilege widening. The producer `ausf-01` has its allow-list widened at 16:00, and the consumer `upf-06`, which is not allowed to call the AUSF, uses the new access for three hours. Its rows in `labels.csv`:
 
 | nf_instance_id | window_start | label | subtype | episode_id |
 |---|---|---|---|---|
