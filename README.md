@@ -899,7 +899,7 @@ Each benign change is labelled in `labels.csv` with `label = 0` and the subtype 
 | Pod reschedule | `benign_pod_reschedule` | 39 | Heartbeat from a new source IP for the same ID, without orchestration |
 | Feature trial (6 h) | `benign_feature_trial` | 48 | A feature trial simulates the operator testing a new feature on one AMF or SMF for 6 hours. During the trial that NF starts calling a service it has never called before. The calls are legitimate and succeed, but the reference list of allowed call pairs, `policy_matrix.csv`, hasn't been updated for the trial. So the new call edge looks like a policy violation even though it's authorised. |
 | Remediation | `benign_remediation` | 55 | Orchestrated restore of an address or allow-list right after a duplicate-ID, hijack or privilege-widening episode |
-| Late orchestrator events (8 %) | none: not labelled | – | Not a separate event: 8 % of orchestrator records of other planned changes are timestamped 12–40 minutes off, so the orchestration match fails although the change was planned |
+| Late orchestrator events (8 %) | none: not labelled | – | Not a separate event: noise on the change records of other planned changes. 8 % of orchestrator records in `change_feed.csv` are timestamped 12–40 minutes before the change, outside the ±10-minute window `NRF_features.py` uses to match them to NRF events. The planned change then looks unorchestrated (`orch_event_matched = 0`), like a rogue registration or a hijack. The hour keeps the label of its own change (for example `benign_rolling_upgrade`), so there is no row of its own. |
 
 ---
 
