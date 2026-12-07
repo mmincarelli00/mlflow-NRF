@@ -34,20 +34,24 @@
     - [Install](#install)
     - [Start MLflow](#start-mlflow)
     - [Run the pipeline](#run-the-pipeline)
-9. [Machine learning models and evaluation protocol](#9-machine-learning-models-and-evaluation-protocol)
-    - [The six families](#the-six-families)
-    - [Time interval split](#time-interval-split)
-    - [Metrics (identical for all families)](#metrics-identical-for-all-families)
-10. [Results](#10-results)
+9. [Evaluation method](#9-evaluation-method)
+    - [Unit of evaluation: the instance-hour](#unit-of-evaluation-the-instance-hour)
+    - [Train, validation and test split](#train-validation-and-test-split)
+    - [How every family is trained and scored](#how-every-family-is-trained-and-scored)
+    - [Alert threshold](#alert-threshold)
+    - [Test scoring](#test-scoring)
+    - [Metrics used to compare the models](#metrics-used-to-compare-the-models)
+10. [Model families](#10-model-families)
+11. [Results](#11-results)
     - [Validation (best trial per family)](#validation-best-trial-per-family)
     - [Test](#test)
     - [Test episode recall per anomaly type](#test-episode-recall-per-anomaly-type)
     - [Test share of benign-change hours alerted (lower is better)](#test-share-of-benign-change-hours-alerted-lower-is-better)
     - [Reading the results](#reading-the-results)
-11. [Conclusions](#11-conclusions)
-12. [Limitations](#12-limitations)
-13. [Next steps](#13-next-steps)
-14. [References](#14-references)
+12. [Conclusions](#12-conclusions)
+13. [Limitations](#13-limitations)
+14. [Next steps](#14-next-steps)
+15. [References](#15-references)
 
 ---
 
@@ -317,7 +321,7 @@ They were left out on purpose, for three reasons:
 2. **They are costly to simulate realistically.** Discovery and notifications need credible normal behaviour (caching, validity periods, notification fan-out) plus their own benign cases and attacks, which would have grown the generator well beyond the target class.
 3. **Their main effect is already captured.** The consequence of discovery that matters here, a rogue NF winning selection and pulling traffic, is measured directly by `time_to_first_traffic_s` and `new_instance_traffic_share_10m`. NRF restarts are modelled as mass re-registrations (E1) instead of deregistration followed by registration.
 
-Adding E3–E6 is listed in the [next steps](#13-next-steps) as a way to extend the detector to these other anomaly classes.
+Adding E3–E6 is listed in the [next steps](#14-next-steps) as a way to extend the detector to these other anomaly classes.
 ---
 
 ## 4. Data sources: where the fields come from and how to get them in a real network
@@ -704,7 +708,7 @@ The **Range** column gives the possible values, the value that means "nothing su
 
 | # | Column | Definition | Range | Source events |
 |---|---|---|---|---|
-| 1 | `id_in_inventory` | 1 if the instance ID has an entry in `inventory.csv` and the hour is at or after its `known_from` hour; 0 otherwise. Checked for every hour, with or without an event. It is 0 for a rogue impostor with a new ID, and for the first 24 h of an instance with inventory lag. A reserved ID passes, because only `known_from` is checked, not `live_from` (see [Limitations](#12-limitations)). | {0, 1}; ✓ = 1<br>Default dataset: 111 rows at 0 | E1/E2 + inventory |
+| 1 | `id_in_inventory` | 1 if the instance ID has an entry in `inventory.csv` and the hour is at or after its `known_from` hour; 0 otherwise. Checked for every hour, with or without an event. It is 0 for a rogue impostor with a new ID, and for the first 24 h of an instance with inventory lag. A reserved ID passes, because only `known_from` is checked, not `live_from` (see [Limitations](#13-limitations)). | {0, 1}; ✓ = 1<br>Default dataset: 111 rows at 0 | E1/E2 + inventory |
 | 2 | `addr_in_inventory` | At each NRF event: 1 if the registered `profile_fqdn` equals the inventory FQDN **and** `profile_ip` is one of the approved IPs (primary or DR) **and** the event is at or after `known_from`; otherwise 0. Several events in an hour: the last one counts. State: carried forward until the instance's next event. | {0, 1}; ✓ = 1<br>Default dataset: 377 rows at 0 | E1/E2 + inventory |
 | 3 | `cert_matches_profile` | At each NRF event: 1 if the TLS client certificate SAN (`cert_san`) equals the FQDN registered in the profile (`profile_fqdn`), else 0. Last event of the hour counts. State: carried forward until the next event. It checks that the certificate fits the profile, not that the profile is approved (that is item 2). | {0, 1}; ✓ = 1<br>Default dataset: 127 rows at 0 | E8 + E1/E2 |
 | 4 | `second_source_for_id` | At each NRF event: 1 if the certificate fingerprint (`cert_fp`) **or** the source IP (`src_ip`) differs from those of the previous event of the same instance ID; the first event of an ID is never flagged. Max over the hour's events, then held for 6 hours (`SECOND_SOURCE_HOLD_H`: the event hour and the 5 following hours). Raised by duplicate IDs and hijacks, but also by certificate rotations, pod reschedules and DR failovers. | {0, 1}; ✓ = 0<br>Default dataset: 942 rows at 1 | E1/E2 + E8 |
@@ -976,11 +980,125 @@ Run the three steps in order from the project folder: the scripts use relative p
 
 ---
 
-## 9. Machine learning models and evaluation protocol
+## 9. Evaluation method
 
-### The six families
+This chapter describes how the data is split in time, how each model family is trained and scored, how the alert threshold is frozen, and which metrics are used to compare the families. The families themselves are described in [chapter 10](#10-model-families). The same procedure, and the same metrics, are applied to every family, so their results can be compared directly.
 
-Every family implements `fit(X)` and `score(X)` on the 16-column risk matrix; a higher score means more suspicious.
+### Unit of evaluation: the instance-hour
+
+- **One row per NF instance per hour:** 38,725 rows in the default dataset. The rows are the instance-hours of `producer_load.csv`, so every live instance is scored every hour, with or without an event.
+- **Model input:** the 16-column risk matrix built by `risk_matrix()` in `NRF_features.py` from the 14 features ([chapter 5](#5-the-14-features)). Every column is oriented so that a larger value means more suspicious: flags are inverted, counts are log-scaled, and time to first traffic is mapped to 1/(1 + t/60).
+- **Ground truth:** `label`, `subtype` and `episode_id` from `labels.csv` ([chapter 4](#labelscsv)). Hours missing from `labels.csv` get `label = 0` and `subtype = normal`. The labels are used only to train `hist_gbm` and to score the models, never as an input.
+- **Output of every model:** one anomaly score per row. A higher score means more suspicious. An alert is raised when the score is strictly above the family's frozen threshold.
+
+### Train, validation and test split
+
+The split is **by time, never random**, computed by `split_masks()` in `NRF_features.py` from `meta.json`:
+
+1. The first `baseline_days` (10) are the clean baseline. They contain no anomaly episode.
+2. The remaining 35 days are divided with `SPLIT_FRACTIONS = (0.5, 0.2)`: the first 50 % (rounded to whole days) go to training after the baseline, the next 20 % to validation, and the rest to test.
+3. Training is the baseline plus that first half: 10 + 18 = 28 days. Validation is the next 7 days, and test the last 10 days.
+
+| Split | Period | Days | Rows | Anomalous rows (`label = 1`) | Episodes | Benign-change rows | Plain normal rows | Used for |
+|---|---|---|---|---|---|---|---|---|
+| Train | 5 Jan – 1 Feb 2026 (includes the clean baseline, 5–14 Jan) | 28 | 23,114 | 239 | 60 | 172 | 22,703 | Fitting the models |
+| Validation | 2–8 Feb 2026 | 7 | 6,156 | 83 | 23 | 69 | 6,004 | Choosing the hyper-parameters and freezing the alert threshold |
+| Test | 9–18 Feb 2026 | 10 | 9,455 | 106 | 27 | 152 | 9,197 | Final scoring and comparison, used once |
+
+Why a time split:
+- **No leakage between hours of the same episode.** With a random split, some hours of an episode would be in training and the others in test, and the models would recognise them. In the default dataset no episode crosses a split boundary: 60 + 23 + 27 = 110 episodes.
+- **It reproduces real use.** A detector is trained on the past and run on the future, with a network that keeps changing: new instances, new edges, the NEF go-live.
+- **Validation and test stay separate.** Validation is used for every choice (best trial, threshold), so its scores are optimistic. Test is never used for a choice, so its scores estimate performance on new data.
+
+The **clean baseline** has a second role, in feature building: the call edges seen during the baseline define the "known" edges. A later edge is new (`edge_is_new`) unless it was seen in the baseline or approved by a change ticket whose `approved_from` has passed.
+
+### How every family is trained and scored
+
+`NRF_train.py` runs the same loop for every family:
+
+1. **Prepare the data:** `prepare()` loads the raw tables, builds the features and the risk matrix, computes the split and a data fingerprint (`data_digest`) of the rows and inputs.
+2. **Build the training set** for the family:
+   - **Unsupervised families** (`robust_z`, `isolation_forest`, `lof`, `hybrid_rules_iforest`) are fitted only on training rows with `label = 0`: 22,875 rows, plain normal **and** benign-change hours. They are not told which is which, so the benign changes in training teach them what legitimate changes look like.
+   - **The supervised family** (`hist_gbm`) is fitted on all 23,114 training rows with their labels (239 positives), with balanced class weights.
+   - **`rules_only`** learns nothing: its weights are fixed.
+3. **Run every trial** of the family's hyper-parameter grid (31 trials in all), each as a nested MLflow run:
+   1. fit the model on the training set,
+   2. score every validation row,
+   3. set the trial's alert threshold from the validation negatives (see below),
+   4. compute all the metrics on validation, and log them with the fit time and the inference time.
+4. **Pick the best trial:** highest validation PR-AUC; ties are broken by validation episode recall.
+5. **Freeze and save the best trial:** the model goes to `artifacts/models/<family>.joblib`. It is also logged as an MLflow `pyfunc` model (`ScoreModel`, which keeps the threshold) and registered as `nrf-<family>`. Its hyper-parameters, threshold and validation metrics go to `artifacts/best_models.json`.
+
+How each family is fitted and how it scores a row:
+
+| Family | Fitted on | What is learned | Score of a row (higher = more suspicious) |
+|---|---|---|---|
+| `robust_z` | 22,875 training rows with `label = 0` | Median and MAD of each column | For each column, z = (x − median) / max(1.4826 × MAD, `eps`), clipped to [0, `zmax`], so only "riskier than usual" counts. Then the sum or the max of the 16 values (`agg`). For a 0/1 flag the MAD is 0, so one raised flag gives z = 1/`eps` |
+| `isolation_forest` | 22,875 training rows with `label = 0` | A forest of random trees (`n_estimators`, `max_samples`, `max_features`) | Minus scikit-learn's `score_samples`: rows isolated in few splits score high |
+| `lof` | 12,000 rows drawn at random (seed 0) from the 22,875 training rows with `label = 0`, to keep it fast | The rows and their local densities (`n_neighbors`) | Minus `score_samples` of Local Outlier Factor in novelty mode: a row in a sparser region than its neighbours scores high |
+| `hist_gbm` | All 23,114 training rows, with labels (239 positives), balanced class weights | Gradient-boosted trees (`learning_rate`, `max_leaf_nodes`, 200 iterations) | Predicted probability that the row is an anomaly |
+| `rules_only` | Nothing | Nothing: fixed weights (`strict` or `balanced` profile) | Weighted sum of the 16 risk columns |
+| `hybrid_rules_iforest` | Isolation Forest part: 22,875 training rows with `label = 0` | An Isolation Forest (300 trees) and the distribution of its scores on the training rows | `strict` rules score + `alpha` × the row's Isolation Forest percentile among the training rows (0 to 1). The rules decide most of the score; the forest orders what the rules don't separate |
+
+All random parts use seed 0, so a rerun on the same data gives the same models.
+
+### Alert threshold
+
+Every trial gets its own threshold, chosen on validation:
+
+- **Rule:** the (1 − `target_fpr`) quantile of the trial's scores on validation rows with `label = 0`. With the default `--target-fpr 0.005`, only 0.5 % of the 6,073 validation negative hours score above it, about 30 hours in 7 days.
+- **Negatives include benign changes:** plain normal and benign-change hours count the same, so the threshold also reflects how often the hard negatives look suspicious.
+- **Anomalies don't move it:** only `label = 0` rows are used, so the threshold doesn't depend on how many attacks happen to fall in validation.
+- **Frozen for test:** `NRF_test.py` reuses the best trial's threshold as is. The test false-positive rate can therefore differ from 0.5 %, which shows how stable the threshold is.
+- **Ties:** an alert needs a score strictly above the threshold. Families with few distinct score values, like `rules_only`, can have many rows exactly at the threshold, and then alert on fewer than 0.5 % of the negatives.
+
+### Test scoring
+
+`NRF_test.py` runs once after training:
+
+1. It reads `artifacts/best_models.json`, rebuilds the features from the raw tables, and checks the data fingerprint. If the data differs from the data used for training, it warns that the results can't be trusted.
+2. For each family it loads the saved best model, scores the 9,455 test rows, and applies the frozen threshold. Nothing is refitted or re-tuned.
+3. It computes the same metrics as on validation, plus the gap between test and validation PR-AUC and the alert share for each benign subtype.
+4. It writes the reports in `results/` and logs a `test_comparison` MLflow run with one nested run per family.
+
+### Metrics used to compare the models
+
+All metrics are computed by `evaluate()` and `benign_breakdown()` in `NRF_train.py`, with the same code for validation and test. They are logged in MLflow with the prefix `val_` (trial runs), `best_val_` (family runs) or `test_` (test runs).
+
+Notation for one split and one model: *P* = anomalous rows (`label = 1`), *N* = rows with `label = 0` (normal and benign-change hours), *B* = benign-change rows (a subset of *N*), *TP* = alerted rows in *P*, *FP* = alerted rows in *N*, *days* = hours in the split / 24 (7 for validation, 10 for test).
+
+| Metric | Level | Needs the threshold? | Definition | How to read it |
+|---|---|---|---|---|
+| `pr_auc` | Instance-hour | No | Average precision over all thresholds (scikit-learn `average_precision_score`): the area under the precision–recall curve | **Main ranking metric**, used to pick the best trial. 1 is perfect; a random score gets about the share of anomalous rows (≈ 0.01). Suited to rare anomalies |
+| `roc_auc` | Instance-hour | No | Area under the ROC curve: probability that a random anomalous row scores above a random negative row | Looks high (> 0.9) for almost every family, because negatives dominate; it separates the families poorly |
+| `recall_at_fpr` | Instance-hour | Yes | *TP* / *P* | Share of anomalous hours alerted at the frozen threshold |
+| `precision` | Instance-hour | Yes | *TP* / (*TP* + *FP*) | Share of alerts that are real anomalies: how much of the analysts' work is useful |
+| `fpr` | Instance-hour | Yes | *FP* / *N* | Share of negative hours alerted. On validation it is close to `target_fpr` by construction; on test it shows how well the threshold holds |
+| `f1` | Instance-hour | Yes | 2 × precision × recall / (precision + recall) | One number balancing precision and recall |
+| `alerts_per_day` | Workload | Yes | (*TP* + *FP*) / *days* | Alerts an analyst would receive per day, real or false |
+| `fp_per_day_benign` | Hard negatives | Yes | Alerted rows in *B* / *days* | False alarms per day caused by planned changes (upgrades, NRF restarts, feature trials…) |
+| `benign_fpr` | Hard negatives | Yes | Alerted rows in *B* / *B* | Share of benign-change hours alerted: how often legitimate changes are mistaken for attacks |
+| `episode_recall` | Episode | Yes | Share of the split's episodes with at least one alerted anomalous hour | Share of attacks caught at least once. An attack counts as detected even if only one of its hours is alerted |
+| `mttd_h` | Episode | Yes | Mean, over detected episodes, of (first alerted hour − first anomalous hour), in hours | Mean time to detect. 0 means the alert came in the episode's first hour. Hourly resolution; missed episodes are not counted |
+| `ep_recall_<subtype>` | Episode, per anomaly type | Yes | `episode_recall` computed separately for each of the five anomaly types | Which attacks a family catches and which it misses |
+| `benign_fp_<subtype>` (`test_benign_fp_<subtype>` in MLflow) | Hard negatives, per benign subtype | Yes | Alerted rows of that benign subtype / rows of that subtype | Which planned changes cause the false alarms. Lower is better |
+| `threshold` (`val_threshold`, `frozen_threshold`) | Model | – | The alert threshold of the trial, frozen from validation | Comparable only within a family, since each family has its own score scale |
+| `gap_pr_auc` (`gap_pr_auc_test_minus_val`) | Test only | No | Test PR-AUC − validation PR-AUC | Large negative gap: the model or its selection fitted validation too closely, or test contains situations validation did not |
+| `fit_seconds` | Cost | – | Time to fit the trial, in seconds | Training cost |
+| `infer_ms_per_1k` | Cost | – | Time to score 1,000 rows, in milliseconds | Scoring cost in production |
+
+How the metrics are used:
+- **Selection** (validation): PR-AUC, with episode recall to break ties.
+- **Comparison** (test, `results/test_comparison.csv` and `.md`): all headline metrics side by side, sorted by PR-AUC, plus the gap to validation.
+- **Detail** (test): episode recall per anomaly type (`test_subtype_recall.csv`, `subtype_recall.png`), alert share per benign subtype (`test_benign_fp.csv`, `benign_fp.png`), and the precision–recall curves (`pr_curves.png`).
+
+Episode-level metrics come from the `episode_id` column of `labels.csv`, carried into the feature table. `episodes.csv` is not used.
+
+---
+
+## 10. Model families
+
+Every family implements `fit(X)` and `score(X)` on the 16-column risk matrix; a higher score means more suspicious. How each one is fitted, scored and selected is described in [chapter 9](#9-evaluation-method).
 
 | Family | Approach | Trained on | Hyper-parameters tried | Role |
 |---|---|---|---|---|
@@ -995,37 +1113,9 @@ Every family implements `fit(X)` and `score(X)` on the 16-column risk matrix; a 
 
 The mix covers statistics, unsupervised trees, density, supervised learning, expert rules and a hybrid. The data is mostly rare 0/1 flags with about 1 % anomalous rows, which favours rules and trees over distance-based methods. Each family is wrapped as an MLflow `pyfunc` model (`ScoreModel`) and registered as `nrf-<family>`.
 
-### Time interval split
-
-- **Unit:** one row per NF instance per hour (38,725 rows).
-- **Time-based split**, never random, so that hours of the same episode never leak between splits:
-
-| Split | Period | Rows | Anomalous rows | Episodes | Used for |
-|---|---|---|---|---|---|
-| Train | 5 Jan – 1 Feb (includes the 10-day clean baseline, 5–14 Jan) | 23,114 | 239 | 60 | Fitting the models |
-| Validation | 2–8 Feb | 6,156 | 83 | 23 | Choosing hyper-parameters and freezing the alert threshold |
-| Test | 9–18 Feb | 9,455 | 106 | 27 | Final, untouched scoring and comparison |
-
-- **Best trial per family:** highest validation PR-AUC (ties: episode recall).
-- **Alert threshold:** the score exceeded by only 0.5 % (`--target-fpr`) of validation's `label = 0` rows (normal and benign-change hours), then frozen for test. An alert is a score strictly above it.
-
-### Metrics (identical for all families)
-
-| Metric | Definition |
-|---|---|
-| `pr_auc` | Area under the precision–recall curve, threshold-free. Random ≈ share of anomalous rows (~0.01). **Main ranking metric.** |
-| `roc_auc` | Threshold-free; looks high for every family because normal rows dominate |
-| `recall_at_fpr` | Share of anomalous hours alerted at the frozen threshold |
-| `precision`, `fpr`, `f1` | Real alerts / all alerts; alerted `label = 0` hours / all `label = 0` hours (benign-change hours included); harmonic mean of precision and recall |
-| `alerts_per_day` | Analyst workload |
-| `fp_per_day_benign`, `benign_fpr` | False alarms on benign-change hours, per day and as a share |
-| `episode_recall` | Share of attack episodes with at least one alert |
-| `mttd_h` | Mean hours from an episode's start to its first alert (detected episodes only) |
-| `ep_recall_<subtype>`, `benign_fp_<subtype>` | Episode recall per attack type; alert share per benign change |
-
 ---
 
-## 10. Results
+## 11. Results
 
 > **To be refreshed.** The tables and comments in this section come from the dataset generated before the fix to `add_calls()` in `NRF_synthetic_data.py` (401, 403 and 5xx responses are now drawn one after another, so they can no longer add up to more than `n_calls`). The fix changes the random draws, so the default dataset is different. Rerun `NRF_train.py` and `NRF_test.py` and replace the figures below. In the new data the test period has 27 episodes (5 hijacks) and still contains the two NRF restarts (79 benign hours), while validation has none.
 
@@ -1087,7 +1177,7 @@ Seed 7, default settings. Thresholds were frozen on validation.
 
 ---
 
-## 11. Conclusions
+## 12. Conclusions
 
 1. **The 14 features separate the five anomaly types from normal traffic**, and the registry view (identity, orchestration, profile diff) and the graph view (new edges, policy violations, token misuse) complement each other: identity checks catch impostors and duplicates, call-edge features catch lateral movement and privilege abuse that leave the registry untouched.
 2. **Domain knowledge beats pure anomaly detection.** Families that use rules or labels (hybrid, rules, HistGBM) tell rare-but-benign from rare-and-malicious; pure detectors (RobustZ, Isolation Forest, LOF) alert on every rare legitimate event, such as an NRF restart.
@@ -1097,7 +1187,7 @@ Seed 7, default settings. Thresholds were frozen on validation.
 
 ---
 
-## 12. Limitations
+## 13. Limitations
 
 - **Synthetic data.** All rates, probabilities and weights are assumptions; the generator tests the pipeline logic, not real-network performance.
 - **Hourly roll-ups.** Calls, tokens and load are hourly aggregates; detection time cannot be finer than one hour, and short attacks are diluted (for example the token-scope mismatch ratio).
@@ -1111,7 +1201,7 @@ Seed 7, default settings. Thresholds were frozen on validation.
 
 ---
 
-## 13. Next steps
+## 14. Next steps
 
 **Improve the hybrid**
 - Make the identity rules **orchestration-aware**: an unknown ID or address counts much less when the registration matched an orchestrator event (removes most inventory-lag false alarms).
@@ -1139,7 +1229,7 @@ Seed 7, default settings. Thresholds were frozen on validation.
 
 ---
 
-## 14. References
+## 15. References
 
 - 3GPP TS 23.501: System architecture for the 5G System (SBA, NF services, SCP and indirect communication, Annex E)
 - 3GPP TS 23.502: Procedures for the 5G System (NF services and their known consumers)
