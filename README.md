@@ -889,7 +889,7 @@ Each benign change is labelled in `labels.csv` with `label = 0` and the subtype 
 | Benign change | Subtype in `labels.csv` | Rows | Why it looks suspicious |
 |---|---|---|---|
 | Autoscale | `benign_autoscale` | 4 | A new instance registers; it is orchestrated and its traffic ramps up slowly |
-| NEF go-live | `benign_nf_introduction` | 12 | A new NF type registers and creates new call edges, approved by the change ticket only 6 hours later (labelled for those 6 hours) |
+| NEF go-live | `benign_nf_introduction` | 12 | NEF instances register and create new call edges, approved by the change ticket only 6 hours later (labelled for those 6 hours) |
 | Inventory lag (24 h) | `benign_inventory_lag` | 45 | Unknown ID and address for a day, although the deployment is orchestrated (labelled for 24 hours) |
 | Rolling upgrade | `benign_rolling_upgrade` | 44 | Re-registration, sometimes with changed supported features |
 | Slice and TAI additions (slice launch) | `benign_slice_launch` | 10 | 1–3 TAIs (AMF) or slices (SMF, UDM, PCF) added to the profile, sometimes one allow-list entry |
