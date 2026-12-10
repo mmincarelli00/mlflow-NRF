@@ -516,9 +516,16 @@ class Simulator:
         ip = f"10.{int(rng.integers(200, 250))}.{int(rng.integers(0, 255))}.{int(rng.integers(1, 254))}"
         san = fqdn if rng.random() < (0.5 if stealth else 0.3) else str(rng.choice(["localhost", "nrf.internal", "pod-7f3a"]))
         if variant == "reserved":  # squats a reserved inventory identity and its approved address: only orchestration is missing
-            r = [i for i in self.insts.values() if i["kind"] == "reserved"]
-            r = r[int(rng.integers(len(r)))]
-            ntype, iid, fqdn, ip = r["type"], r["id"], r["fqdn"], r["ip"]
+            res = [i for i in self.insts.values() if i["kind"] == "reserved"]
+            k = int(rng.integers(len(res)))
+            # two impostors must not squat the same reserved ID at overlapping hours (same rule as _pick):
+            # try the drawn ID first, then the other reserved IDs in order
+            r = next((c for c in res[k:] + res[:k]
+                      if all(hrs[-1] + 1 < a or hrs[0] > b + 1 for a, b in busy.get(c["id"], []))), None)
+            if r is not None:
+                busy.setdefault(r["id"], []).append((hrs[0], hrs[-1] + 1))
+                ntype, iid, fqdn, ip = r["type"], r["id"], r["fqdn"], r["ip"]
+            # all reserved IDs busy: keep the new stealth ID drawn above
             san = fqdn if rng.random() < 0.6 else "localhost"
         eid = self.ev(t, iid, "REGISTER", ntype, ip, san, _hex(iid + f"x{ep}"), fqdn, ip, "*new*",
                       ranges=int(rng.integers(1, 4)) if rng.random() < 0.6 else 0,
