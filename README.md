@@ -24,7 +24,7 @@
     - [The raw tables](#the-raw-tables)
     - [Fields of the raw tables](#fields-of-the-raw-tables)
     - [How to obtain each group of fields in a real network](#how-to-obtain-each-group-of-fields-in-a-real-network)
-5. [The 14 features](#5-the-14-features)
+5. [The 16 features](#5-the-16-features)
 6. [Simulated anomalies and benign look-alikes](#6-simulated-anomalies-and-benign-look-alikes)
     - [Five anomaly types (110 episodes, 2–6 hours each)](#five-anomaly-types-110-episodes-26-hours-each)
     - [Benign changes generated on purpose](#benign-changes-generated-on-purpose)
@@ -196,7 +196,7 @@ Consumers trust what the NRF returns: discovery decides **where traffic goes**, 
 This repository is an end-to-end experiment for a communications service provider (CSP):
 
 1. **Simulate** 45 days of 5G SA core telemetry data: NRF registrations, OAuth2 token requests, SCP call roll-ups (that are the SBI Traffic Aggregation data with SCP identified as the source of the telemetry info), inventory and change feed. Attacks and realistic benign changes are injected in these data.
-2. **Build 14 security features** per NF instance and per hour from that telemetry.
+2. **Build 16 security features** per NF instance and per hour from that telemetry.
 3. **Train and compare six anomaly-detection model families** (from a RobustZ baseline to rules, unsupervised ML, supervised ML and a hybrid), with every run, metric and model tracked in **MLflow**.
 
 The simulated period covers 45 days in hourly windows, from 5 January to 18 February 2026 (synthetic dates set in the generator). The first 10 days (5–14 January) are a clean baseline; the data is then split by time into training (up to 1 February), validation (2–8 February) and test (9–18 February).
@@ -651,14 +651,23 @@ The random seed (`--seed`) is not stored.
 
 ---
 
-## 5. The 14 features
+## 5. The 16 features
 
-`NRF_features.py` produces one row per NF instance per hour with **14 features in 16 columns** (items 5 and 10 each have two columns). The rows are the instance-hours of `producer_load.csv` (38,725 in the default dataset).
+`NRF_features.py` produces one row per NF instance per hour with **16 features**, the columns listed in `FEATURE_COLS`. The rows are the instance-hours of `producer_load.csv` (38,725 in the default dataset).
+
+**14 checks, 16 features.** The features answer 14 questions, the **checks** numbered 1–14 in the feature table below. Twelve checks are measured by one feature each. Two checks need two measurements, so each of them originates two features:
+
+| Check | Question | Feature 1 | Feature 2 | Why two features |
+|---|---|---|---|---|
+| 5 | Was the change planned? | `orch_event_matched`: an orchestrator record exists within ±10 minutes | `in_change_window`: the change happened in a maintenance window | Two independent pieces of evidence: a change can have a ticket outside the window, or fall in the window without a ticket |
+| 10 | Did the new instance pull traffic suspiciously after registering? | `time_to_first_traffic_s`: how fast the first request arrived | `new_instance_traffic_share_10m`: what share of its type's traffic it took in the first 10 minutes | Speed and volume are different signals: a stealth impostor gets traffic late and little, an NRF restart gets it fast with a normal share |
+
+So 12 + 2 × 2 = 16 features. Every feature is a separate model input: `risk_matrix()` turns each of the 16 features into one risk column (`RISK_COLS`), oriented so that a larger value means more suspicious, and the models are trained and scored on these 16 columns.
 
 How the columns are filled:
-- **Event features** (items 4–8 and 10) are computed for each NRF event (E1/E2) or registration, then combined per instance-hour (max, min, sum or last, as stated below). In hours without an event they take a **neutral value**: `orch_event_matched = in_change_window = 1`, scores and counts `0`, `time_to_first_traffic_s = 3600`.
+- **Event features** (checks 4–8 and 10) are computed for each NRF event (E1/E2) or registration, then combined per instance-hour (max, min, sum or last, as stated below). In hours without an event they take a **neutral value**: `orch_event_matched = in_change_window = 1`, scores and counts `0`, `time_to_first_traffic_s = 3600`.
 - **State features** (`addr_in_inventory`, `cert_matches_profile`) keep the value of the instance's latest NRF event until the next one, and are 1 before its first event.
-- **Hourly features** (items 1, 9, 11–14) are computed directly for every hour from the inventory, token and call tables. Without token or call rows they are neutral (`token_sub_matches_cert = 1`, the edge features 0).
+- **Hourly features** (checks 1, 9, 11–14) are computed directly for every hour from the inventory, token and call tables. Without token or call rows they are neutral (`token_sub_matches_cert = 1`, the edge features 0).
 
 ### How `diff_risk_score` is calculated
 
@@ -705,7 +714,7 @@ The planning check is what separates the two columns: material and planned (orch
 
 The **Range** column gives the possible values, the value that means "nothing suspicious" (✓), and the values seen in the default dataset (`--seed 7`) with the number of rows that differ from the neutral value.
 
-| # | Column | Definition | Range | Source events |
+| Check | Feature | Definition | Range | Source events |
 |---|---|---|---|---|
 | 1 | `id_in_inventory` | 1 if the instance ID has an entry in `inventory.csv` and the hour is at or after its `known_from` hour; 0 otherwise. Checked for every hour, with or without an event. It is 0 for a rogue impostor with a new ID, and for the first 24 h of an instance with inventory lag. A reserved ID passes, because only `known_from` is checked, not `live_from` (see [Limitations](#13-limitations)). | {0, 1}; ✓ = 1<br>Default dataset: 111 rows at 0 | E1/E2 + inventory |
 | 2 | `addr_in_inventory` | At each NRF event: 1 if the registered `profile_fqdn` equals the inventory FQDN **and** `profile_ip` is one of the approved IPs (primary or DR) **and** the event is at or after `known_from`; otherwise 0. Several events in an hour: the last one counts. State: carried forward until the instance's next event. | {0, 1}; ✓ = 1<br>Default dataset: 377 rows at 0 | E1/E2 + inventory |
@@ -722,7 +731,7 @@ The **Range** column gives the possible values, the value that means "nothing su
 | 11 | `edge_is_new` | Number of the instance's rows in `sbi_calls.csv` for that hour whose call edge (`consumer_type \| service \| operation`) was never seen during the 10-day baseline by any instance, and is not approved by a change (`approved_edges` of the change feed, from `approved_from` onwards). It counts rows, one per edge and token scope, not calls and not distinct edges. | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–2; 291 rows above 0 | E9 |
 | 12 | `edge_policy_violation` | Number of the instance's call rows in the hour whose `(service, consumer_type)` pair is **not** in `policy_matrix.csv` and that had at least one 2xx response, i.e. a forbidden call that succeeded. Unlike item 11, it does not depend on the baseline, and it also flags feature trials missing from a stale policy matrix. | Integer ≥ 0; ✓ = 0<br>Default dataset: 0–1; 262 rows above 0 | E9 + policy |
 | 13 | `token_scope_vs_call_mismatch` | Calls made with a token issued for another service (`token_scope_service ≠ service`) divided by all the instance's calls in the hour (denominator at least 1). Covers all edges, new or not. Neutral 0 for instances with no calls. | 0–1 (ratio); ✓ = 0<br>Default dataset: 0–1; 142 rows above 0 | E9 (+ E7) |
-| 14 | `edge_403_ratio` | Denied calls (`n_401 + n_403`) on new edges (item 11) divided by all calls on new edges, in the hour. 0 when the instance made no calls on new edges. Despite the name it includes 401. High for probing (most calls refused), low when a forbidden call succeeds. | 0–1 (ratio); ✓ = 0<br>Default dataset: 0–1; 206 rows above 0 | E9 |
+| 14 | `edge_403_ratio` | Denied calls (`n_401 + n_403`) on new edges (check 11) divided by all calls on new edges, in the hour. 0 when the instance made no calls on new edges. Despite the name it includes 401. High for probing (most calls refused), low when a forbidden call succeeds. | 0–1 (ratio); ✓ = 0<br>Default dataset: 0–1; 206 rows above 0 | E9 |
 
 Before modelling, `risk_matrix()` turns the 16 columns into inputs where **higher always means more suspicious**: "good = 1" flags are inverted, counts are log-scaled (`log1p`), time to first traffic becomes `1 / (1 + t/60)`, and ratios stay as they are.
 
@@ -1031,7 +1040,7 @@ This chapter describes how the data is split in time, how each model family is t
 ### Unit of evaluation: the instance-hour
 
 - **One row per NF instance per hour:** 38,725 rows in the default dataset. The rows are the instance-hours of `producer_load.csv`, so every live instance is scored every hour, with or without an event.
-- **Model input:** the 16-column risk matrix built by `risk_matrix()` in `NRF_features.py` from the 14 features ([chapter 5](#5-the-14-features)). Every column is oriented so that a larger value means more suspicious: flags are inverted, counts are log-scaled, and time to first traffic is mapped to 1/(1 + t/60).
+- **Model input:** the 16-column risk matrix built by `risk_matrix()` in `NRF_features.py` from the 16 features ([chapter 5](#5-the-16-features)). Every column is oriented so that a larger value means more suspicious: flags are inverted, counts are log-scaled, and time to first traffic is mapped to 1/(1 + t/60).
 - **Ground truth:** `label`, `subtype` and `episode_id` from `labels.csv` ([chapter 4](#labelscsv)). Hours missing from `labels.csv` get `label = 0` and `subtype = normal`. The labels are used only to train `hist_gbm` and to score the models, never as an input.
 - **Output of every model:** one anomaly score per row. A higher score means more suspicious. An alert is raised when the score is strictly above the family's frozen threshold.
 
@@ -1223,7 +1232,7 @@ Seed 7, default settings. Thresholds were frozen on validation.
 
 ## 12. Conclusions
 
-1. **The 14 features separate the five anomaly types from normal traffic**, and the registry view (identity, orchestration, profile diff) and the graph view (new edges, policy violations, token misuse) complement each other: identity checks catch impostors and duplicates, call-edge features catch lateral movement and privilege abuse that leave the registry untouched.
+1. **The 16 features separate the five anomaly types from normal traffic**, and the registry view (identity, orchestration, profile diff) and the graph view (new edges, policy violations, token misuse) complement each other: identity checks catch impostors and duplicates, call-edge features catch lateral movement and privilege abuse that leave the registry untouched.
 2. **Domain knowledge beats pure anomaly detection.** Families that use rules or labels (hybrid, rules, HistGBM) tell rare-but-benign from rare-and-malicious; pure detectors (RobustZ, Isolation Forest, LOF) alert on every rare legitimate event, such as an NRF restart.
 3. **The recommended design is a hybrid**: hard identity and policy rules for the clear-cut checks, with ML ranking the rest. With labels, a supervised model adds a high-precision tier.
 4. **Change-control data is essential.** Orchestrator events, the maintenance calendar, an up-to-date resource inventory and an independent policy matrix are what turn "something changed" into "something unauthorised changed". Most of the remaining false alarms come from gaps in these sources (inventory lag, stale policy).
