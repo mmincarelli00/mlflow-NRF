@@ -29,7 +29,6 @@
     - [Five anomaly types (110 episodes, 2–6 hours each)](#five-anomaly-types-110-episodes-26-hours-each)
     - [Benign changes generated on purpose](#benign-changes-generated-on-purpose)
 7. [Repository files](#7-repository-files)
-    - [Outputs](#outputs)
 8. [How to run](#8-how-to-run)
     - [Install](#install)
     - [Start MLflow](#start-mlflow)
@@ -909,24 +908,69 @@ Each benign change is labelled in `labels.csv` with `label = 0` and the subtype 
 
 ## 7. Repository files
 
-| File | What it does | Main contents |
-|---|---|---|
-| `NRF_requirements.txt` | Python packages to install | numpy, pandas, scikit-learn, scipy, matplotlib, joblib, mlflow, tabulate (optional) |
-| `NRF_synthetic_data.py` | Generates the 10 raw tables and `meta.json` | `EDGES` (normal call graph), `Simulator` class: instance catalogue, normal traffic, benign events, anomaly injection, CSV output. Options: `--out`, `--days`, `--baseline-days`, `--episodes`, `--seed`. |
-| `NRF_features.py` | Builds the feature table from the raw tables | `load_raw()`, `build_features()` (16 feature columns + labels per instance-hour), `risk_matrix()` (model inputs), `split_masks()` (time-based train / validation / test). Run on its own, it prints feature averages per subtype. Options: `--data-dir`, `--out` (optional CSV of the feature table). |
-| `NRF_train.py` | Trains the six model families and logs everything to MLflow | Model classes, hyper-parameter grids, threshold selection, metrics (`evaluate()`), MLflow runs, MLflow model registration (`ScoreModel`), `artifacts/` outputs. Options: `--data-dir`, `--artifacts-dir`, `--tracking-uri`, `--experiment`, `--target-fpr`, `--families`. |
-| `NRF_test.py` | Scores the frozen best models on the untouched test period | Loads `artifacts/best_models.json` and the models, computes test metrics, writes the comparison report and charts, logs a `test_comparison` run to MLflow. Options: `--data-dir`, `--artifacts-dir`, `--out-dir`, `--tracking-uri`, `--experiment`. |
+| File | What it does | Splits used | Hyper-parameters |
+|---|---|---|---|
+| `NRF_synthetic_data.py` | Simulates 45 days of a 5G core and writes the raw tables, with injected anomalies and benign look-alikes | Not applicable: it generates the whole period. `meta.json` gives the dates the other scripts use to split it | None |
+| `NRF_features.py` | Turns the raw tables into one feature row per instance-hour, and defines the model input and the time split. Used as a library by `NRF_train.py` and `NRF_test.py` | Computes the split: train (baseline + 18 days), validation (7 days), test (10 days). Does not train or score | None |
+| `NRF_train.py` | Trains the six model families, tunes their hyper-parameters, freezes the alert threshold of the best trial of each family and logs everything to MLflow | **Train:** fits the models (unsupervised families on `label = 0` rows, `hist_gbm` on all rows with labels).<br>**Validation:** scores every trial, sets its threshold and computes its metrics.<br>**Test:** not used: test rows are never scored | **Yes, it searches them.** Each family's grid is tried in full (31 trials in all), and the trial with the highest validation PR-AUC (ties: episode recall) is kept |
+| `NRF_test.py` | Scores the frozen best model of each family on the test period and writes the comparison report | **Test only:** scores the test rows. Train and validation rows are not scored again; the validation PR-AUC used for the gap is read from `best_models.json` | **No.** It uses the hyper-parameters and thresholds frozen by `NRF_train.py`, without refitting or retuning |
 
-### Outputs
+**Input data**
 
-| Folder / file | Produced by | Content |
-|---|---|---|
-| `data/` | `NRF_synthetic_data.py` | The 10 CSV tables and `meta.json` |
-| `artifacts/models/<family>.joblib` | `NRF_train.py` | Best model of each family |
-| `artifacts/best_models.json` | `NRF_train.py` | Best hyper-parameters, frozen thresholds, MLflow run IDs, validation metrics, data fingerprint |
-| `artifacts/validation_summary.csv` | `NRF_train.py` | Best trial per family with its validation metrics |
-| `results/` | `NRF_test.py` | `test_comparison.csv/.md`, `test_subtype_recall.csv`, `test_benign_fp.csv`, `pr_curves.png`, `subtype_recall.png`, `benign_fp.png` |
-| MLflow | `NRF_train.py`, `NRF_test.py` | Experiment `nrf/rogue_registration_and_call_edges`: 6 family runs with 31 nested trial runs, a `test_comparison` run with 6 nested runs, and 6 registered models `nrf-<family>` |
+- **`NRF_synthetic_data.py`:** command-line options only: `--out` (default `data`), `--days` (45), `--baseline-days` (10), `--episodes` (110), `--seed` (7).
+- **`NRF_features.py`:** the data folder (`--data-dir`, default `data`): the raw tables and `meta.json`.
+- **`NRF_train.py`:** the data folder (`--data-dir`, default `data`). Options: `--artifacts-dir`, `--tracking-uri`, `--experiment`, `--target-fpr` (0.005), `--families` (all six).
+- **`NRF_test.py`:** `artifacts/best_models.json` and the models saved by `NRF_train.py`, and the data folder (`--data-dir`, default: the one recorded at training). Options: `--artifacts-dir`, `--out-dir`, `--tracking-uri`, `--experiment`.
+
+**Output data**
+
+- **`NRF_synthetic_data.py`:**
+  - in the `--out` folder (default `data/`): the 10 CSV tables (`inventory`, `change_feed`, `policy_matrix`, `nrf_events`, `post_register_traffic`, `token_requests`, `sbi_calls`, `producer_load`, `labels`, `episodes`) and `meta.json` (start date, days, baseline days, window size);
+  - prints the label counts per subtype.
+- **`NRF_features.py`:**
+  - as a library: the feature table, the risk matrix and the split masks, in memory;
+  - run on its own: prints the row count and the feature averages per subtype; with `--out`, it also writes the feature table to a CSV file.
+- **`NRF_train.py`:**
+  - `artifacts/models/<family>.joblib`: the best model of each family;
+  - `artifacts/best_models.json`: best hyper-parameters, frozen thresholds, MLflow run IDs, validation metrics, data fingerprint and split dates, for each family;
+  - `artifacts/validation_summary.csv`: the best trial of each family with its validation metrics;
+  - in MLflow, experiment `nrf/rogue_registration_and_call_edges`: 6 family runs with 31 nested trial runs in all, and 6 registered models `nrf-<family>`.
+- **`NRF_test.py`:**
+  - in `results/`: `test_comparison.csv` and `.md`, `test_subtype_recall.csv`, `test_benign_fp.csv`, `pr_curves.png`, `subtype_recall.png`, `benign_fp.png`;
+  - in MLflow, same experiment: a `test_comparison` run with 6 nested runs, one per family;
+  - prints the results.
+
+**Main functions and classes**
+
+- **`NRF_synthetic_data.py`**
+  - `Simulator.build_instances()`: creates the NF instances (base, autoscale, NEF, reserved) and the inventory entries.
+  - `normal_traffic()`: hourly calls, tokens and load of every live instance along the normal call graph `EDGES`.
+  - `normal_events()`: the benign changes (NRF restarts, upgrades, autoscale, NEF go-live, certificate rotations, slice launches, DR, pod reschedules, feature trials) with their orchestrator records.
+  - `inject()`: draws the start, duration (2–6 h) and type of the 110 episodes, and calls `_inj_rogue_impostor()`, `_inj_duplicate_id()`, `_inj_hijack()`, `_inj_privilege_widening()` and `_inj_lateral_edge()`.
+  - `_remediate()`: adds the fix after duplicate-ID, hijack and privilege-widening episodes.
+  - `mark()`: writes the label of an instance-hour; an anomaly is never overwritten by a benign label.
+  - `episode_table()`: builds `episodes.csv`, with `end_window`.
+  - `run()`: runs all the steps and writes the files.
+- **`NRF_features.py`**
+  - `load_raw()`: reads the 10 CSV tables and `meta.json`, parsing the dates.
+  - `_event_features()`: features from NRF events (inventory and certificate checks, orchestration match, `diff_risk_score`, ranges and allow-list added).
+  - `_post_register_features()`: time to first traffic and traffic share after a registration.
+  - `_token_features()`: token requests and rejections.
+  - `_edge_features()`: new call edges and policy violations, against the baseline and the change tickets.
+  - `build_features()`: joins everything on the instance-hours of `producer_load.csv`, and adds `label`, `subtype` and `episode_id` from `labels.csv`.
+  - `risk_matrix()`: the 16 model-input columns, oriented so that higher means riskier.
+  - `split_masks()`: train, validation and test masks by date.
+- **`NRF_train.py`**
+  - `RobustZ`, `IForest`, `LOF`, `HistGBM`, `RulesOnly`, `HybridRulesIForest`: the model classes, each with `fit()` and `score()`.
+  - `FAMILIES`: each family's class and hyper-parameter grid; `trials()` lists the combinations.
+  - `prepare()`: loads the data and builds the features, risk matrix, splits and data fingerprint.
+  - `choose_threshold()`: the (1 − `target_fpr`) quantile of the validation scores of `label = 0` rows.
+  - `evaluate()`, `benign_breakdown()`: the comparison metrics.
+  - `ScoreModel`: the MLflow `pyfunc` wrapper of a model and its threshold.
+  - `main()`: the training loop, model saving, MLflow logging and registration.
+- **`NRF_test.py`**
+  - `main()`: rebuilds the features, checks the data fingerprint against training, loads each model, scores the test rows with the frozen threshold, computes the metrics and the gap to validation, writes the reports and charts, and logs to MLflow.
+  - `heatmap()`: draws the per-subtype charts.
 
 ---
 
