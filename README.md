@@ -735,6 +735,28 @@ The **Range** column gives the possible values, the value that means "nothing su
 
 Before modelling, `risk_matrix()` turns the 16 columns into inputs where **higher always means more suspicious**: "good = 1" flags are inverted, counts are log-scaled (`log1p`), time to first traffic becomes `1 / (1 + t/60)`, and ratios stay as they are.
 
+### All the fields of the feature table
+
+The feature table built by `build_features()` has **22 fields**: the **16 features** listed above, plus **6 additional fields** that identify the row and carry the ground truth. The additional fields are not model inputs: `risk_matrix()` uses only the 16 features.
+
+| Field | Kind | Content | Source |
+|---|---|---|---|
+| `nf_instance_id` | Key | The NF instance ID: 62 distinct IDs in the default dataset, impostor IDs included | `producer_load.csv` |
+| `window_start` | Key | Start of the hourly window: 1,080 hours, 5 January to 18 February 2026 | `producer_load.csv` |
+| `nf_type` | Descriptor | The instance's NF type (AMF, SMF, UDM, UDR, AUSF, PCF, NSSF, UPF, NEF) | `producer_load.csv` |
+| `label` | Ground truth | 1 for an anomalous hour, 0 otherwise | `labels.csv`; 0 for hours not in `labels.csv` |
+| `subtype` | Ground truth | The anomaly type, the `benign_…` subtype, or `normal` (17 values) | `labels.csv`; `normal` for hours not in `labels.csv` |
+| `episode_id` | Ground truth | The anomaly episode (`EP001`…`EP110`); empty for normal and benign-change hours | `labels.csv` |
+
+How each field is used:
+- **Keys:** `nf_instance_id` and `window_start` identify the row; each pair appears once. They are used to join the tables and to split the rows by date (`split_masks()`).
+- **Descriptor:** `nf_type` is kept for reading and grouping the results. It is not a model input.
+- **Ground truth:** `label` trains `hist_gbm` and scores every family; `subtype` and `episode_id` give the per-type and per-episode metrics ([chapter 9](#9-evaluation-method)).
+
+The column order is: the 2 keys, `nf_type`, the 16 features in the order of the table above, then `label`, `subtype` and `episode_id`.
+
+**`features.csv` has the same 22 fields.** Running `python NRF_features.py --out features.csv` writes the feature table as is: checked on the default dataset, the file has 38,725 rows and the 22 columns above, in the same order. In the CSV, `episode_id` is empty in the 38,297 rows that don't belong to an episode, and `window_start` is written as text (`2026-01-05 00:00:00`). No script reads `features.csv` back: `NRF_train.py` and `NRF_test.py` rebuild the table from the raw tables.
+
 ---
 
 ## 6. Simulated anomalies and benign look-alikes
