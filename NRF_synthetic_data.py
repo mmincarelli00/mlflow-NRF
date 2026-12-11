@@ -2,7 +2,7 @@
 """Synthetic NRF / SBI telemetry for "rogue or changed NF registration + new NF-to-NF call edges".
 
 The generator writes the *raw* tables a real deployment would have (NRF access log, token log,
-SCP/mesh call roll-ups, inventory and change feed). `NRF_features.py` turns them into the 14 selected
+SCP/mesh call roll-ups, inventory and change feed). `NRF_features.py` turns them into the 16
 features; no feature is computed here, and the ground truth lives only in labels.csv (episodes.csv is a reference list).
 
 Raw tables written to --out (CSV):
@@ -40,7 +40,7 @@ E1  NF registration
       Spec:          TS 29.510
       Observed at:   NRF access or audit log
       Simulation:    nrf_events.csv, event_type = REGISTER
-      Features:      1-8, 10
+      Checks:        1-8, 10
  
 E2  NF profile update (heartbeats are also updates)
       3GPP service:  Nnrf_NFManagement, NFUpdate
@@ -49,7 +49,7 @@ E2  NF profile update (heartbeats are also updates)
       Spec:          TS 29.510
       Observed at:   NRF access or audit log
       Simulation:    nrf_events.csv, event_type = UPDATE (heartbeats not included)
-      Features:      2-8
+      Checks:        2-8
  
 E3  NF deregistration
       3GPP service:  Nnrf_NFManagement, NFDeregister
@@ -58,7 +58,7 @@ E3  NF deregistration
       Spec:          TS 29.510
       Observed at:   NRF access log
       Simulation:    not generated
-      Features:      none
+      Checks:        none
  
 E4  Status subscription
       3GPP service:  Nnrf_NFManagement, NFStatusSubscribe
@@ -67,7 +67,7 @@ E4  Status subscription
       Spec:          TS 29.510
       Observed at:   NRF access log
       Simulation:    not generated
-      Features:      none
+      Checks:        none
  
 E5  Status notification
       3GPP service:  Nnrf_NFManagement, NFStatusNotify
@@ -76,7 +76,7 @@ E5  Status notification
       Spec:          TS 29.510
       Observed at:   NRF outbound log
       Simulation:    not generated
-      Features:      none
+      Checks:        none
  
 E6  NF discovery
       3GPP service:  Nnrf_NFDiscovery
@@ -85,7 +85,7 @@ E6  NF discovery
       Spec:          TS 29.510
       Observed at:   NRF access log
       Simulation:    not generated
-      Features:      none (it only explains why a rogue NF gains traffic, feature 10b)
+      Checks:        none (it only explains why a rogue NF gains traffic, new_instance_traffic_share_10m, check 10)
  
 E7  Access token request
       3GPP service:  Nnrf_AccessToken (OAuth 2.0 client credentials)
@@ -94,7 +94,7 @@ E7  Access token request
       Spec:          TS 29.510, TS 33.501
       Observed at:   NRF token-endpoint log
       Simulation:    token_requests.csv
-      Features:      9
+      Checks:        9
  
 E8  TLS identity
       3GPP service:  mutual TLS handshake under every SBI connection (not a 3GPP message)
@@ -103,7 +103,7 @@ E8  TLS identity
       Spec:          TS 33.501
       Observed at:   wherever TLS terminates: NRF, SCP or mesh sidecar
       Simulation:    columns src_ip, cert_san, cert_fp in nrf_events.csv
-      Features:      3, 4, 9
+      Checks:        3, 4, 9
  
 E9  SBI service call
       3GPP service:  any NF-to-NF service, such as Nudm_SDM, Nausf_UEAuthentication, Nudr_DR
@@ -112,7 +112,7 @@ E9  SBI service call
       Spec:          TS 29.500, TS 23.501 Annex E, and each service's own spec
       Observed at:   SCP or mesh access logs, producer metrics
       Simulation:    sbi_calls.csv, producer_load.csv, post_register_traffic.csv
-      Features:      10-14
+      Checks:        10-14
  
 Notes:
   * E1, E2, E3 and E7 are calls to the NRF, so the NRF's own logs are enough for them. E4 and E6 also

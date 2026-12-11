@@ -41,7 +41,7 @@ from sklearn.neighbors import LocalOutlierFactor
 from NRF_features import RISK_COLS, build_features, load_raw, risk_matrix, split_masks
 
 EXPERIMENT = "nrf/rogue_registration_and_call_edges"
-FEATURE_SET_VERSION = "v1-14items-16cols"
+FEATURE_SET_VERSION = "v1-16features"
 
 
 # =============================================================================== models
