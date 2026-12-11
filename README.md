@@ -1092,6 +1092,7 @@ The **clean baseline** has a second role, in feature building: the call edges se
 `NRF_train.py` runs the same loop for every family:
 
 1. **Prepare the data:** `prepare()` loads the raw tables, builds the features and the risk matrix, computes the split and a data fingerprint (`data_digest`) of the rows and inputs.
+   - *Scope of the fingerprint:* a 12-character MD5 code of the row keys (instance, hour) and of the 16 model inputs of the whole dataset, all three splits together. It doesn't check that train and test are separate (the time split does that): it checks that both scripts split **the same dataset**. `NRF_train.py` saves it in `best_models.json` and tags every MLflow run with it (`data_snapshot_id`). `NRF_test.py` recomputes it and warns if it differs, for example when the data was regenerated with another seed or other dates, or the feature code changed since training; the test period would then no longer be the one the models were tuned for. Labels are not part of it, so a change of labels alone is not detected.
 2. **Build the training set** for the family:
    - **Unsupervised families** (`robust_z`, `isolation_forest`, `lof`, `hybrid_rules_iforest`) are fitted only on training rows with `label = 0`: 22,875 rows, plain normal **and** benign-change hours. They are not told which is which, so the benign changes in training teach them what legitimate changes look like.
    - **The supervised family** (`hist_gbm`) is fitted on all 23,114 training rows with their labels (239 positives), with balanced class weights.
